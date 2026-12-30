@@ -401,6 +401,18 @@
         </form>
       </div>
 
+      <form class="card section-gap" id="f-break">
+        <div class="card-head"><h2>Jam istirahat & scan pulang</h2></div>
+        <div class="setting-row"><div><h3>Jam istirahat</h3><p>Berlaku untuk semua jadwal.</p></div>
+          <div class="form-grid" style="max-width:360px">
+            <label class="field"><span>Mulai</span><input type="time" name="break_start" value="${esc(s.break_start || '12:00')}" required></label>
+            <label class="field"><span>Selesai</span><input type="time" name="break_end" value="${esc(s.break_end || '13:00')}" required></label>
+          </div></div>
+        <div class="setting-row"><div><h3>Cara membaca scan</h3><p>Dipakai untuk scan mesin dan absen online.</p></div>
+          <ul class="rule-list small" id="break-explain"></ul></div>
+        <div class="setting-row"><div></div><div><button class="btn btn-primary">Simpan</button></div></div>
+      </form>
+
       <form class="card section-gap" id="f-online">
         <div class="card-head"><h2>Absen online (WFH & lapangan)</h2></div>
         <div class="setting-row"><div><h3>Siapa boleh absen online</h3><p>Karyawan absen dari aplikasi di HP/laptop.</p></div>
@@ -484,6 +496,17 @@
     const saveSettings = async (body, msg) => { try { const r = await api('/settings', { method: 'PUT', body }); $('#company').textContent = r.company_name; toast(msg); } catch (err) { toast(err.message, true); } };
     $('#f-deduct', el).onsubmit = (e) => { e.preventDefault(); const f = e.target;
       saveSettings({ deduct_absent_per_day: f.deduct_absent_per_day.value.replace(/\D/g, '') || 0, deduct_nodoc_per_day: f.deduct_nodoc_per_day.value.replace(/\D/g, '') || 0 }, 'Potongan tidak masuk disimpan.'); };
+    const fb = $('#f-break', el);
+    const explain = () => {
+      const bs = fb.break_start.value || '12:00', be = fb.break_end.value || '13:00';
+      $('#break-explain', el).innerHTML = `
+        <li>Scan pertama = <b>masuk</b>.</li>
+        <li>Scan lain sebelum ${esc(bs)} = aktivitas biasa, <b>bukan pulang</b>.</li>
+        <li>${esc(bs)}–${esc(be)} = <b>istirahat</b>, tidak dicatat pulang.</li>
+        <li>Scan terakhir sejak ${esc(be)} = <b>pulang</b>. Bila sebelum jam pulang jadwal (mis. 17:00, Sabtu 16:00) tercatat <b>pulang awal</b>.</li>`;
+    };
+    fb.oninput = explain; explain();
+    fb.onsubmit = (e) => { e.preventDefault(); saveSettings({ break_start: fb.break_start.value, break_end: fb.break_end.value }, 'Jam istirahat disimpan.'); };
     $('#f-online', el).onsubmit = (e) => { e.preventDefault(); const f = e.target;
       saveSettings({ online_mode: f.online_mode.value, require_selfie: f.require_selfie.checked, require_location: f.require_location.checked }, 'Pengaturan absen online disimpan.'); };
     const fd = $('#f-device', el);

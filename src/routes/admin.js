@@ -312,6 +312,15 @@ router.put('/settings', h((req, res) => {
   if (b.online_mode && !['wfh', 'all'].includes(b.online_mode)) throw bad('Mode absen online tidak valid.');
   for (const k of ['deduct_absent_per_day', 'deduct_nodoc_per_day']) if (k in b) b[k] = Math.max(0, int(b[k]));
   for (const k of ['require_selfie', 'require_location']) if (k in b) b[k] = b[k] === true || b[k] === '1' ? '1' : '0';
+  if ('break_start' in b || 'break_end' in b) {
+    const cur = getSettings();
+    const start = String(b.break_start ?? cur.break_start).slice(0, 5);
+    const end = String(b.break_end ?? cur.break_end).slice(0, 5);
+    const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!hhmm.test(start) || !hhmm.test(end)) throw bad('Jam istirahat harus berformat JJ:MM.');
+    if (end <= start) throw bad('Jam selesai istirahat harus setelah jam mulai.');
+    b.break_start = start; b.break_end = end;
+  }
   setSettings(b);
   device.scheduleAutoSync();
   res.json(getSettings());

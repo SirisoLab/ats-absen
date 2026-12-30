@@ -218,6 +218,8 @@ const DEFAULT_SETTINGS = {
   require_location: '1',
   deduct_absent_per_day: '0',  // alpa (tanpa keterangan)
   deduct_nodoc_per_day: '0',   // izin/sakit tanpa surat
+  break_start: '12:00',        // jam istirahat
+  break_end: '13:00',          // scan sebelum jam ini tidak pernah dihitung pulang
 };
 const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insSetting.run(k, v);

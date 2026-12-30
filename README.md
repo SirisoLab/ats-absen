@@ -114,7 +114,7 @@ Menu **Excel** (admin & IT) memakai berkas `.xlsx`:
 - Foto KTP, swafoto, dan lampiran tidak ikut di Excel; untuk itu tetap salin folder `data/`.
 
 ## Aturan hitung
-Scan pertama = masuk, scan terakhir (minimal 30 menit setelahnya) = pulang. Terlambat bila jam masuk melewati jam jadwal + "dihitung telat jika lewat" (bawaan 4 menit, jadi 08:05 sudah terlambat).
+Scan pertama = masuk. Scan lain sebelum jam istirahat (bawaan 12:00) = aktivitas biasa, dan 12:00–13:00 = istirahat; keduanya tidak pernah dihitung pulang. Scan terakhir sejak 13:00 = pulang (sebelum jam pulang jadwal tercatat pulang awal). Jam istirahat diatur di **Pengaturan → Jam istirahat & scan pulang**. Terlambat bila jam masuk melewati jam jadwal + "dihitung telat jika lewat" (bawaan 4 menit, jadi 08:05 sudah terlambat).
 
 ## Struktur
 ```

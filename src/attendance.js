@@ -3,7 +3,12 @@
 const { db, getSettings } = require('./db');
 const { today, toMinutes, daysOfMonth } = require('./time');
 
-const MIN_GAP_OUT = 30; // scan terakhir dihitung "pulang" jika >= 30 menit setelah scan pertama
+// Aturan scan pulang:
+// - scan pertama = masuk;
+// - scan sebelum jam selesai istirahat (bawaan 13:00) = aktivitas biasa / istirahat, tidak pernah dihitung pulang;
+// - scan terakhir sejak jam selesai istirahat = pulang (sebelum jam pulang jadwal tercatat pulang awal);
+// - pulang minimal 30 menit setelah scan masuk.
+const MIN_GAP_OUT = 30;
 const LEAVE_NO_DEDUCT = ['cuti', 'dinas']; // tidak dipotong walau tanpa surat
 
 function getLateRules() {
@@ -59,6 +64,7 @@ function loadContext(from, to, { employeeIds = null, includeInactive = false } =
     rules: getLateRules(),
     absentRate: Number(s.deduct_absent_per_day) || 0,
     nodocRate: Number(s.deduct_nodoc_per_day) || 0,
+    breakEnd: /^\d\d:\d\d/.test(s.break_end || '') ? toMinutes(s.break_end) : 13 * 60,
   };
 }
 
@@ -74,7 +80,8 @@ function evaluate(emp, date, ctx) {
 
   const first = times[0] || null;
   const last = times.length > 1 ? times[times.length - 1] : null;
-  const out = last && toMinutes(last) - toMinutes(first) >= MIN_GAP_OUT ? last : null;
+  const breakEnd = ctx.breakEnd ?? 13 * 60;
+  const out = last && toMinutes(last) >= breakEnd && toMinutes(last) - toMinutes(first) >= MIN_GAP_OUT ? last : null;
 
   let status, lateMin = 0, earlyMin = 0, lateDeduction = 0, dayDeduction = 0, deductReason = '';
   if (first) {
