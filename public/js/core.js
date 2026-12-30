@@ -76,6 +76,9 @@
     } catch { throw new Error('Tidak bisa terhubung ke server. Periksa koneksi internet.'); }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== '/login') { showLogin(); throw new Error(data.error || 'Sesi berakhir.'); }
+    if (!res.ok && !data.error && [502, 503, 504, 520, 521, 522, 523, 524, 530].includes(res.status)) {
+      throw new Error(`Server tidak merespons (${res.status}). Aplikasi di PC server mungkin berhenti atau sedang dinyalakan ulang. Tunggu sebentar lalu coba lagi; bila tetap gagal, cek jendela server di PC server.`);
+    }
     if (!res.ok) throw new Error(data.error || `Gagal (${res.status})`);
     return data;
   }

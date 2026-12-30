@@ -33,18 +33,42 @@ function getDevice(id) {
 }
 const tcpDevices = () => listDevices().filter((d) => d.mode === 'tcp' && d.approved && d.ip);
 
+// Koneksi ke mesin dijalankan satu per satu untuk semua mesin: cadangan UDP library memakai
+// port lokal yang sama (5200), jadi dua koneksi bersamaan bisa saling bentrok.
+let queue = Promise.resolve();
+function oneAtATime(fn) {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+// node-zklib hanya memasang `once('error')` pada socket. Error kedua (mis. reset setelah timeout)
+// tanpa pendengar akan mematikan seluruh proses Node, jadi pasang pendengar tetap.
+function guardSockets(zk) {
+  for (const s of [zk.zklibTcp?.socket, zk.zklibUdp?.socket]) {
+    if (s && !s.__guarded) { s.on('error', () => {}); s.__guarded = true; }
+  }
+}
+
 async function withDevice(dev, fn) {
   if (state.busy.has(dev.id)) throw bad(`${dev.name} sedang dipakai proses lain, coba lagi sebentar.`, 409);
   state.busy.add(dev.id);
-  const s = getSettings();
-  const zk = new ZKLib(dev.ip, Number(dev.port) || 4370, Number(s.device_timeout) || 10000, Number(s.device_inport) || 5200);
   try {
-    await quiet(() => zk.createSocket());
-    return await fn(zk);
-  } catch (err) {
-    throw bad(humanError(err, dev), 502);
+    return await oneAtATime(async () => {
+      const s = getSettings();
+      const zk = new ZKLib(dev.ip, Number(dev.port) || 4370, Number(s.device_timeout) || 10000, Number(s.device_inport) || 5200);
+      try {
+        await quiet(() => zk.createSocket().finally(() => guardSockets(zk)));
+        guardSockets(zk);
+        return await fn(zk);
+      } catch (err) {
+        throw bad(humanError(err, dev), 502);
+      } finally {
+        guardSockets(zk);
+        try { await zk.disconnect(); } catch {}
+      }
+    });
   } finally {
-    try { await zk.disconnect(); } catch {}
     state.busy.delete(dev.id);
   }
 }

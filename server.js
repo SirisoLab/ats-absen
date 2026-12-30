@@ -84,6 +84,18 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: msg });
 });
 
+// Jaring pengaman proses: error jaringan dari koneksi mesin (socket node-zklib) tidak boleh
+// mematikan server. Dicatat di konsol, server tetap melayani.
+const NET_CODES = /^(ECONNRESET|ETIMEDOUT|EPIPE|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|EADDRINUSE|ECONNABORTED|ERR_SOCKET_\w+)$/;
+process.on('uncaughtException', (err) => {
+  const net = NET_CODES.test(err?.code || '') || /zklib|TIMEOUT_ON|socket/i.test(`${err?.stack || err}`);
+  console.error(`[${new Date().toLocaleString('id-ID')}] ${net ? 'Error koneksi mesin (server tetap jalan)' : 'Error tak tertangani'}:`, err?.message || err);
+  if (!net) { console.error(err?.stack || err); process.exitCode = 1; setTimeout(() => process.exit(1), 200); }
+});
+process.on('unhandledRejection', (err) => {
+  console.error(`[${new Date().toLocaleString('id-ID')}] Promise ditolak tanpa penanganan (server tetap jalan):`, err?.message || err);
+});
+
 app.listen(PORT, () => {
   device.scheduleAutoSync();
   console.log(`Web absensi berjalan di http://localhost:${PORT}`);
