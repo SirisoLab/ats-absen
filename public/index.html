@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Absensi</title>
-  <meta name="theme-color" content="#7d0a1a">
+  <meta name="theme-color" content="#8f1d21">
   <meta name="description" content="Absensi karyawan, pengajuan izin/WFH, dan slip gaji.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/png" href="/icons/favicon-32.png">
@@ -18,13 +18,8 @@
 <body>
   <!-- Login -->
   <div id="login" class="login" hidden>
-    <div class="login-art">
-      <div class="login-fp" id="login-fp"></div>
-      <p class="login-tag">Hadir, tercatat,<br><em>tanpa ribet.</em></p>
-      <p class="login-sub">Satu tempat untuk absen, izin, kunjungan lapangan, dan slip gaji, terhubung langsung ke mesin sidik jari kantor.</p>
-    </div>
     <form class="login-card" id="login-form">
-      <div class="logo-pill"><span class="brand-mark"></span><span id="login-company">Absensi</span></div>
+      <div class="logo-pill"><img class="brand-mark" src="/icons/logo.svg" alt=""><span id="login-company">Absensi</span></div>
       <div>
         <h1>Selamat datang</h1>
         <p class="muted">Masuk untuk absen, mengajukan izin, atau mengelola kehadiran.</p>
@@ -48,7 +43,7 @@
   <div id="app" class="frame-wrap" hidden>
     <div class="frame">
       <header class="topbar">
-        <a class="logo-pill" href="#/"><span class="brand-mark"></span><span id="company">Absensi</span></a>
+        <a class="logo-pill" href="#/"><img class="brand-mark" src="/icons/logo.svg" alt=""><span id="company">Absensi</span></a>
         <nav class="nav" id="nav"></nav>
         <div class="top-right" id="top-right"></div>
       </header>

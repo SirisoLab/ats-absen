@@ -1,10 +1,10 @@
 // Service worker: simpan kerangka aplikasi agar cepat dibuka & bisa dipasang.
 // Data (/api) tidak pernah disimpan di cache: selalu diambil langsung dari server.
-const VERSION = 'absensi-v10';
+const VERSION = 'absensi-v20';
 const SHELL = [
   '/', '/index.html', '/app.css', '/manifest.webmanifest',
   '/js/core.js', '/js/admin.js', '/js/hr.js', '/js/self.js', '/js/excel.js',
-  '/icons/icon-192.png', '/icons/icon-512.png', '/fonts/outfit-latin-wght-normal.woff2',
+  '/icons/logo.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/fonts/outfit-latin-wght-normal.woff2',
 ];
 
 self.addEventListener('install', (e) => {

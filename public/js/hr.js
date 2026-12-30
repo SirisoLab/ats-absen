@@ -264,7 +264,7 @@
     const a = r.attendance;
     return `
       <div class="slip">
-        <div class="slip-head"><div><b>${esc(company)}</b><span>Slip gaji · ${esc(monthName(month))}</span></div><span class="slip-net-label">Gaji bersih<b>${rp(r.net)}</b></span></div>
+        <div class="slip-head"><div class="slip-brand"><img src="/icons/logo.svg" alt=""><div><b>${esc(company)}</b><span>Slip gaji · ${esc(monthName(month))}</span></div></div><span class="slip-net-label">Gaji bersih<b>${rp(r.net)}</b></span></div>
         <dl class="kv slip-kv"><dt>Nama</dt><dd>${esc(r.name)}</dd><dt>ID / NIK</dt><dd>${esc(r.pin)}${r.nik ? ` / ${esc(r.nik)}` : ''}</dd>
           <dt>Jabatan</dt><dd>${esc(r.position || '—')} · ${esc(r.department || '—')}</dd><dt>Rekening</dt><dd>${esc(r.bank || '—')}</dd>
           <dt>Kehadiran</dt><dd>${a.hadir}/${a.workdays} hari${a.wfh ? ` (WFH ${a.wfh})` : ''} · telat ${a.terlambat}× · alpa ${a.alpa} · izin ${a.izin} · sakit ${a.sakit} · cuti ${a.cuti}</dd></dl>
