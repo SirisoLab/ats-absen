@@ -38,6 +38,7 @@ Akun karyawan dibuat dari **Karyawan → Ubah → Akun aplikasi** (isi kata sand
 - Jadwal bawaan: **Senin–Jumat 08:00–17:00, Sabtu 08:00–16:00** (Pengaturan → Jadwal kerja, bisa dibuat lebih dari satu jadwal).
 - **Master potongan telat** (Pengaturan): bawaan telat 5–15 menit (08:05–08:15) = −Rp20.000, 16–30 menit (08:16–08:30) = −Rp40.000. Baris bisa ditambah/diubah; kolom "s/d" kosong berarti ke atas.
 - **Master potongan tidak masuk** (Pengaturan): nominal per hari untuk alpa dan untuk izin/sakit **tanpa surat**. Izin/sakit dengan surat, cuti, dan dinas luar tidak dipotong.
+- **Hari libur** (Pengaturan → Hari libur): libur nasional, cuti bersama, dan libur perusahaan. Tanggal ini bukan hari kerja: tidak dihitung alpa, tidak dipotong, dan tidak masuk jumlah hari kerja. Tombol **Isi libur nasional & cuti bersama 2027** memasukkan daftar resmi SKB 3 Menteri; tahun lain ditambah manual (bisa rentang tanggal) atau lewat impor Excel. Karyawan yang tetap scan di hari libur tercatat hadir.
 - Semua potongan otomatis masuk ke **Penggajian** dan slip gaji. Bonus, lembur, tunjangan tambahan, potongan lain, dan kasbon diisi per bulan di Penggajian.
 
 ## Absen online & pengajuan
@@ -64,25 +65,28 @@ Kamera, GPS, dan tombol **Pasang aplikasi** di HP hanya berfungsi lewat **HTTPS*
 Bila memakai proxy/tunnel, jalankan dengan `$env:TRUST_PROXY=1; npm start` agar IP & cookie aman terbaca benar.
 Setelah dibuka lewat HTTPS: Android/Chrome → tombol **Pasang aplikasi**; iPhone/Safari → **Bagikan → Tambahkan ke Layar Utama**.
 
-## Menghubungkan mesin
+## Mesin & cabang
 
-AF-201 memakai protokol komunikasi standar ZKTeco. Ada dua cara:
+Menu **Mesin** mengelola semua mesin absensi dan cabang. Satu aplikasi bisa menerima scan dari banyak mesin di banyak cabang sekaligus; setiap scan ditandai mesinnya, dan cabang mesin itu terlihat di Kehadiran → Log scan.
 
-### 1. TCP/IP (server menarik data) — disarankan
+- **Cabang**: tambahkan di kartu *Cabang*. Setiap karyawan punya satu cabang (Karyawan → Ubah → Kepegawaian, atau kolom *Cabang* di impor Excel). Tombol **Isi otomatis dari mesin tempat scan** memberi cabang ke karyawan yang belum punya, berdasarkan mesin yang paling sering dipakainya 60 hari terakhir.
+- **Filter cabang** muncul di Ringkasan, Kehadiran, Laporan, dan Karyawan bila ada lebih dari satu cabang. Scan dari mesin mana pun tetap dihitung untuk karyawannya (mis. karyawan pusat yang scan di cabang).
+
+### 1. Mesin satu jaringan dengan server: TCP/IP
 1. Sambungkan mesin ke jaringan kantor dengan kabel LAN.
-2. Di mesin: **M/OK → Komunikasi → Ethernet**, isi IP tetap (mis. `192.168.1.201`).
-3. Pastikan **Port 4370** dan **Comm Key 0**.
-4. Di web: **Pengaturan → TCP/IP**, isi IP yang sama → **Mesin → Tes koneksi**.
-5. Data ditarik otomatis tiap 5 menit (bisa diubah), atau klik **Tarik data**.
+2. Di mesin: **M/OK → Komunikasi → Ethernet**, isi IP tetap (mis. `192.168.1.201`). Pastikan **Port 4370** dan **Comm Key 0**.
+3. Di web: **Mesin → Tambah mesin → TCP/IP**, isi IP yang sama → **Tes**.
+4. Data ditarik otomatis tiap 5 menit (Pengaturan → Perusahaan & mesin), atau klik **Tarik data**.
 
 > Mesin hanya melayani satu koneksi. Tutup software absensi bawaan saat web ini menarik data.
 
-### 2. Push / ADMS (mesin mengirim real-time)
-1. Di mesin: **Komunikasi → Cloud Server / ADMS**.
-2. Alamat server = IP komputer yang menjalankan web ini, port = `8080`.
-3. Di web: **Pengaturan → Push / ADMS**, isi nomor seri mesin (lihat label SN di belakang mesin) agar hanya mesin ini yang diterima.
+### 2. Mesin di cabang lain: Push / ADMS
+Mesin cabang mengirim scan sendiri lewat internet ke server ini, jadi server harus bisa dibuka dari luar (domain publik lewat Cloudflare Tunnel atau port forwarding).
+1. Di mesin cabang: **Komunikasi → Pengaturan Server cloud**, mode server **ADMS**.
+2. Alamat server = domain publik server ini (mis. `absen.namaperusahaan.com`), port `443` dengan **HTTPS** aktif. Bila tanpa HTTPS: IP publik + port yang diteruskan ke server.
+3. Mesin akan muncul di menu **Mesin** sebagai **menunggu persetujuan**. Klik **Setujui**, beri nama, dan pilih cabangnya. Sebelum disetujui datanya ditolak; setelah disetujui mesin mengirim ulang scan yang tersimpan, jadi tidak ada yang hilang.
 
-Nama menu bisa sedikit berbeda tergantung firmware.
+Catatan: satu mesin hanya bisa mengirim ke satu server cloud, jadi mesin yang diarahkan ke sini berhenti mengirim ke BioCloud. Nama menu bisa sedikit berbeda tergantung firmware.
 
 ## Mode demo
 
@@ -98,9 +102,10 @@ Menu **Excel** (admin & IT) memakai berkas `.xlsx`:
 
 | Data | Ekspor | Impor |
 |---|---|---|
-| Data karyawan (biodata, jadwal, atasan, akses, rekening, BPJS, gaji) | ✓ | ✓ tambah/perbarui per ID |
+| Data karyawan (biodata, cabang, jadwal, atasan, akses, rekening, BPJS, gaji) | ✓ | ✓ tambah/perbarui per ID; cabang baru dibuat otomatis |
 | Jadwal kerja, master potongan telat | ✓ | ✓ |
-| Log scan | ✓ per rentang tanggal | ✓ (cocok untuk log dari mesin lain / BioCloud; kolom Waktu, atau Tanggal + Jam) |
+| Log scan | ✓ per rentang tanggal, dengan mesin & cabang | ✓ (cocok untuk log dari mesin lain / BioCloud; kolom Waktu, atau Tanggal + Jam; kolom Mesin opsional berisi nama, SN, atau IP mesin) |
+| Hari libur | ✓ | ✓ tambah/perbarui per tanggal |
 | Izin, sakit, cuti & dinas | ✓ | ✓ |
 | Bonus, lembur & potongan manual | ✓ per bulan | ✓ |
 | Kunjungan sales | ✓ | ✓ |
@@ -122,13 +127,14 @@ server.js             web server, keamanan, rute API
 src/db.js             skema SQLite (data/absensi.db) + migrasi
 src/auth.js           login admin & karyawan, sesi
 src/attendance.js     hitung kehadiran, telat, potongan
+src/holidays.js       hari libur nasional, cuti bersama, libur perusahaan
+src/device.js         daftar mesin, tarik data TCP/IP per mesin
+src/adms.js           terima push ADMS, mesin baru menunggu persetujuan
 src/payroll.js        hitung gaji bersih
 src/employees.js      aturan data karyawan & batas akses peran IT
 src/excel.js          impor & ekspor Excel semua jenis data (exceljs)
 src/files.js          unggahan foto/KTP/surat (data/uploads)
 src/routes/           API admin, persetujuan, portal karyawan
-src/device.js         koneksi TCP/IP ke mesin (node-zklib)
-src/adms.js           endpoint push /iclock dari mesin
 src/demo.js           data contoh
 public/               tampilan (HTML/CSS/JS tanpa build), manifest & service worker
 scripts/make-icons.js membuat ikon aplikasi

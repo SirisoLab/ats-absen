@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   const { $, $$, esc, todayStr, longDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
-    REQ_TYPES, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, isHR, refreshMe } = App;
+    REQ_TYPES, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, isHR, refreshMe,
+    loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch } = App;
   const ROLE = { karyawan: 'Karyawan', atasan: 'Atasan', admin: 'Admin HRD', it: 'IT' };
 
   const avatar = (photoId, name, cls = '') => photoId
@@ -14,14 +15,19 @@
   // Karyawan — daftar
   // =====================================================================
   route('karyawan', async (el) => {
-    const [{ rows }, { rows: unknown }, settings] = await Promise.all([api('/employees'), api('/employees-unknown-pins'), api('/settings')]);
+    await loadBranches();
+    const [{ rows: allRows }, { rows: unknown }, settings] = await Promise.all([api('/employees'), api('/employees-unknown-pins'), api('/settings')]);
+    const bv = branchValue();
+    const rows = !bv ? allRows : allRows.filter((r) => (bv === 'none' ? !r.branch_id : String(r.branch_id) === bv));
+    const showBranch = branchOn();
     const active = rows.filter((r) => r.active).length;
     const hr = isHR();
     el.innerHTML = `
       <div class="page-head">
-        <div><h1>Karyawan</h1><p>${active} aktif${rows.length - active ? ` · ${rows.length - active} nonaktif` : ''}</p></div>
+        <div><h1>Karyawan</h1><p>${active} aktif${rows.length - active ? ` · ${rows.length - active} nonaktif` : ''}${branchName() ? ` · ${esc(branchName())}` : ''}</p></div>
         <div class="actions">
-          ${settings.device_mode === 'tcp' ? `<button class="btn" id="import">${ICON.down}Ambil dari mesin</button>` : ''}
+          ${branchPicker()}
+          ${settings.device_mode !== 'demo' ? `<button class="btn" id="import">${ICON.down}Ambil dari mesin</button>` : ''}
           <a class="btn btn-primary" href="#/karyawan-edit">${ICON.plus}Tambah karyawan</a>
         </div>
       </div>
@@ -33,12 +39,13 @@
       <section class="card">
         <div class="toolbar"><input type="search" id="q" placeholder="Cari nama, ID, ${hr ? 'NIK, ' : ''}departemen"></div>
         ${rows.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Nama</th><th>ID</th>${hr ? '<th>NIK</th>' : ''}<th>Departemen</th><th>Atasan</th><th>Akses</th>${hr ? '<th class="num">Gaji pokok</th>' : ''}<th>Status</th><th></th></tr></thead>
-          <tbody>${rows.map((r) => `<tr data-row="${esc([r.name, r.pin, r.nik, r.department, r.position].join(' ').toLowerCase())}">
+          <thead><tr><th>Nama</th><th>ID</th>${hr ? '<th>NIK</th>' : ''}<th>Departemen</th>${showBranch ? '<th>Cabang</th>' : ''}<th>Atasan</th><th>Akses</th>${hr ? '<th class="num">Gaji pokok</th>' : ''}<th>Status</th><th></th></tr></thead>
+          <tbody>${rows.map((r) => `<tr data-row="${esc([r.name, r.pin, r.nik, r.department, r.position, r.branch].join(' ').toLowerCase())}">
             <td><div class="person">${avatar(r.photo_id, r.name)}<div><b>${esc(r.name)}${r.field_work ? ' <span class="type-pill t-field">Lapangan</span>' : ''}</b><span>${esc(r.position || '—')}</span></div></div></td>
             <td class="tabular">${esc(r.pin)}</td>
             ${hr ? `<td class="tabular muted">${esc(r.nik || '—')}</td>` : ''}
             <td>${esc(r.department || '—')}</td>
+            ${showBranch ? `<td>${esc(r.branch || '—')}</td>` : ''}
             <td class="muted">${esc(r.supervisor_name || '—')}</td>
             <td>${ROLE[r.role] || r.role}${r.has_password ? '' : ' <span class="muted small">· belum ada akun</span>'}</td>
             ${hr ? `<td class="num">${r.salary_basic ? rp(r.salary_basic) : '<span class="muted">—</span>'}</td>` : ''}
@@ -51,6 +58,7 @@
       const r = await api('/employees/import-device', { method: 'POST' });
       toast(`${r.found} pengguna ditemukan di mesin, ${r.added} karyawan baru ditambahkan.`); render();
     });
+    bindBranch(el);
     const qi = $('#q', el);
     qi.oninput = () => { const v = qi.value.toLowerCase(); $$('[data-row]', el).forEach((tr) => tr.hidden = !tr.dataset.row.includes(v)); };
   });
@@ -60,8 +68,8 @@
   // =====================================================================
   route('karyawan-edit', async (el, params) => {
     const id = params.get('id');
-    const [{ rows: shifts }, { rows: all }, data] = await Promise.all([
-      api('/shifts'), api('/employees'), id ? api(`/employees/${id}`) : Promise.resolve({ employee: { pin: params.get('pin') || '', active: 1, role: 'karyawan', employment_status: 'tetap' } }),
+    const [{ rows: shifts }, { rows: all }, { rows: branches }, data] = await Promise.all([
+      api('/shifts'), api('/employees'), api('/branches'), id ? api(`/employees/${id}`) : Promise.resolve({ employee: { pin: params.get('pin') || '', active: 1, role: 'karyawan', employment_status: 'tetap' } }),
     ]);
     const e = data.employee;
     const hr = isHR(); // IT: tanpa data pribadi, dokumen KTP, rekening, BPJS, dan gaji
@@ -119,6 +127,7 @@
           ${inp('position', 'Jabatan')}
           ${inp('join_date', 'Tanggal masuk', { type: 'date' })}
           <label class="field"><span>Status kerja</span><select name="employment_status">${sel(e.employment_status, [['tetap', 'Tetap'], ['kontrak', 'Kontrak'], ['magang', 'Magang'], ['harian', 'Harian lepas']])}</select></label>
+          <label class="field"><span>Cabang</span><select name="branch_id">${sel(e.branch_id, [['', '— Tanpa cabang —'], ...branches.map((b) => [b.id, b.name])])}</select></label>
           <label class="field"><span>Jadwal kerja</span><select name="shift_id">${sel(e.shift_id || shifts[0]?.id, shifts.map((s) => [s.id, s.name]))}</select></label>
           <label class="field"><span>Atasan langsung <span class="hint">menyetujui izin/WFH</span></span>
             <select name="supervisor_id">${sel(e.supervisor_id, [['', '— Tidak ada (disetujui HRD) —'], ...all.filter((x) => x.id !== e.id && x.active).map((x) => [x.id, `${x.name}${x.position ? ` · ${x.position}` : ''}`])])}</select></label>
@@ -431,23 +440,24 @@
         <div class="setting-row"><div></div><div><button class="btn btn-primary">Simpan</button></div></div>
       </form>
 
+      <section class="card section-gap" id="hol-card">
+        <div class="card-head"><h2>Hari libur</h2><span class="muted small">Tanggal di sini tidak dihitung alpa, tidak dipotong, dan tidak masuk hari kerja</span></div>
+        <div class="card-body" id="hol-body"><div class="empty">Memuat…</div></div>
+      </section>
+
       <form class="card section-gap" id="f-device">
         <div class="card-head"><h2>Perusahaan & mesin</h2></div>
         <div class="setting-row"><div><h3>Nama perusahaan</h3><p>Tampil di aplikasi & slip gaji.</p></div><input name="company_name" value="${esc(s.company_name)}" maxlength="60" style="max-width:360px"></div>
-        <div class="setting-row"><div><h3>Koneksi mesin AF-201</h3><p>Bisa diganti kapan saja.</p></div>
+        <div class="setting-row"><div><h3>Sumber data scan</h3><p>Daftar mesin, IP, nomor seri, dan cabangnya diatur di halaman <a href="#/mesin">Mesin & cabang</a>.</p></div>
           <div class="radio-cards">
-            ${[['tcp', 'TCP/IP', 'Server menarik data dari mesin lewat LAN.'], ['adms', 'Push / ADMS', 'Mesin mengirim scan ke server real-time.'], ['demo', 'Demo', 'Coba aplikasi dengan data contoh.']]
-              .map(([v, t, d]) => `<label class="radio-card"><input type="radio" name="device_mode" value="${v}" ${s.device_mode === v ? 'checked' : ''}><div><b>${t}</b><span>${d}</span></div></label>`).join('')}
+            <label class="radio-card"><input type="radio" name="device_mode" value="${s.device_mode === 'adms' ? 'adms' : 'tcp'}" ${s.device_mode !== 'demo' ? 'checked' : ''}><div><b>Mesin asli</b><span>Tarik dari mesin TCP/IP dan terima kiriman mesin Push/ADMS.</span></div></label>
+            <label class="radio-card"><input type="radio" name="device_mode" value="demo" ${s.device_mode === 'demo' ? 'checked' : ''}><div><b>Demo</b><span>Coba aplikasi dengan data contoh, tanpa mesin.</span></div></label>
           </div></div>
-        <div class="setting-row" data-mode="tcp"><div><h3>Alamat mesin</h3><p>IP dan port di menu Comm AF-201.</p></div>
+        <div class="setting-row"><div><h3>Tarik otomatis</h3><p>Untuk mesin TCP/IP. Mesin Push/ADMS mengirim sendiri secara real-time.</p></div>
           <div class="form-grid" style="max-width:520px">
-            <label class="field"><span>Alamat IP</span><input name="device_ip" value="${esc(s.device_ip)}"></label>
-            <label class="field"><span>Port</span><input name="device_port" value="${esc(s.device_port)}" inputmode="numeric"></label>
             <label class="field"><span>Tarik otomatis tiap</span><select name="sync_interval">${[0, 1, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${+s.sync_interval === m ? 'selected' : ''}>${m ? `${m} menit` : 'Mati (manual)'}</option>`).join('')}</select></label>
             <label class="field"><span>Batas waktu koneksi</span><select name="device_timeout">${[5000, 10000, 20000].map((m) => `<option value="${m}" ${+s.device_timeout === m ? 'selected' : ''}>${m / 1000} detik</option>`).join('')}</select></label>
           </div></div>
-        <div class="setting-row" data-mode="adms"><div><h3>Nomor seri mesin</h3><p>Kosongkan untuk menerima mesin mana pun.</p></div>
-          <input name="adms_serial" value="${esc(s.adms_serial)}" placeholder="Nomor seri di label SN mesin" style="max-width:360px"></div>
         <div class="setting-row"><div></div><div><button class="btn btn-primary">Simpan</button></div></div>
       </form>
 
@@ -510,9 +520,52 @@
     $('#f-online', el).onsubmit = (e) => { e.preventDefault(); const f = e.target;
       saveSettings({ online_mode: f.online_mode.value, require_selfie: f.require_selfie.checked, require_location: f.require_location.checked }, 'Pengaturan absen online disimpan.'); };
     const fd = $('#f-device', el);
-    const syncMode = () => $$('[data-mode]', fd).forEach((r) => r.hidden = r.dataset.mode !== fd.device_mode.value);
-    $$('input[name=device_mode]', fd).forEach((r) => r.onchange = syncMode); syncMode();
     fd.onsubmit = (e) => { e.preventDefault(); saveSettings(Object.fromEntries(new FormData(fd)), 'Pengaturan disimpan.'); App.refreshPill(); };
+
+    // --- hari libur
+    let holYear = String(new Date().getFullYear() + (new Date().getMonth() === 11 ? 1 : 0));
+    const holBody = $('#hol-body', el);
+    const KIND_CLS = { nasional: 'b-alpa', cuti_bersama: 'b-izin', perusahaan: 'b-online' };
+    const loadHol = async () => {
+      const d = await api(`/holidays?year=${holYear}`);
+      const y = Number(d.year);
+      holBody.innerHTML = `
+        <div class="hol-top">
+          <div class="seg">${[y - 1, y, y + 1].map((x) => `<button type="button" data-hy="${x}" class="${x === y ? 'on' : ''}">${x}</button>`).join('')}</div>
+          <span class="muted small">${d.rows.length} hari libur</span>
+          ${d.presetYears.includes(String(y)) ? `<button type="button" class="btn btn-sm" id="hol-preset" style="margin-left:auto">Isi libur nasional & cuti bersama ${y}</button>` : ''}
+        </div>
+        <form class="hol-form" id="hol-form">
+          <label class="field"><span>Tanggal</span><input type="date" name="date" required></label>
+          <label class="field"><span>Sampai <span class="hint">(opsional)</span></span><input type="date" name="date_to"></label>
+          <label class="field"><span>Keterangan</span><input name="name" required maxlength="80" placeholder="mis. Libur bersama akhir tahun"></label>
+          <label class="field"><span>Jenis</span><select name="kind">${Object.entries(d.kinds).map(([k, l]) => `<option value="${k}" ${k === 'perusahaan' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+          <button class="btn btn-primary">Tambah</button>
+        </form>
+        ${d.rows.length ? `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Jenis</th><th></th></tr></thead>
+          <tbody>${d.rows.map((r) => `<tr><td class="tabular">${esc(medDate(r.date))}</td><td>${esc(r.name)}</td>
+            <td><span class="badge ${KIND_CLS[r.kind] || ''}">${esc(d.kinds[r.kind] || r.kind)}</span></td>
+            <td class="num"><button type="button" class="btn btn-sm btn-danger" data-delhol="${r.id}">Hapus</button></td></tr>`).join('')}</tbody></table></div>`
+        : `<div class="empty">Belum ada hari libur di ${y}.${d.presetYears.includes(String(y)) ? ' Klik <b>Isi libur nasional</b> untuk memasukkan daftar resmi SKB 3 Menteri.' : ' Tambahkan manual, atau impor dari Excel (Impor & Ekspor → Hari libur).'}</div>`}`;
+      $$('[data-hy]', holBody).forEach((b) => b.onclick = () => { holYear = b.dataset.hy; loadHol(); });
+      if ($('#hol-preset', holBody)) $('#hol-preset', holBody).onclick = (e) => busy(e.currentTarget, async () => {
+        const r = await api('/holidays/preset', { method: 'POST', body: { year: y } });
+        toast(`${r.added} hari libur ditambahkan (${r.total} di daftar resmi).`); loadHol();
+      });
+      $('#hol-form', holBody).onsubmit = async (e) => {
+        e.preventDefault();
+        const f = e.target; const btn = f.querySelector('button.btn-primary'); btn.disabled = true;
+        try {
+          const r = await api('/holidays', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
+          toast(r.days > 1 ? `${r.days} hari libur disimpan.` : 'Hari libur disimpan.');
+          holYear = f.date.value.slice(0, 4); loadHol();
+        } catch (err) { toast(err.message, true); } finally { btn.disabled = false; }
+      };
+      $$('[data-delhol]', holBody).forEach((b) => b.onclick = async () => {
+        await api(`/holidays/${b.dataset.delhol}`, { method: 'DELETE' }); toast('Hari libur dihapus.'); loadHol();
+      });
+    };
+    loadHol().catch((err) => { holBody.innerHTML = `<div class="empty">${esc(err.message)}</div>`; });
 
     // --- jadwal
     const shiftForm = (sh = { name: '', late_tolerance: 4, days: [] }) => `

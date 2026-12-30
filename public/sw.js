@@ -1,6 +1,6 @@
 // Service worker: simpan kerangka aplikasi agar cepat dibuka & bisa dipasang.
 // Data (/api) tidak pernah disimpan di cache: selalu diambil langsung dari server.
-const VERSION = 'absensi-v5';
+const VERSION = 'absensi-v6';
 const SHELL = [
   '/', '/index.html', '/app.css', '/manifest.webmanifest',
   '/js/core.js', '/js/admin.js', '/js/hr.js', '/js/self.js', '/js/excel.js',

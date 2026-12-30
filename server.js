@@ -87,5 +87,8 @@ app.use((err, req, res, next) => {
 app.listen(PORT, () => {
   device.scheduleAutoSync();
   console.log(`Web absensi berjalan di http://localhost:${PORT}`);
-  console.log(`Mode mesin: ${getSettings().device_mode}  |  IP mesin: ${getSettings().device_ip}`);
+  if (getSettings().device_mode === 'demo') console.log('Mode demo aktif.');
+  for (const d of device.listDevices()) {
+    console.log(`Mesin: ${d.name}${d.branch ? ` (${d.branch})` : ''}  |  ${d.mode === 'tcp' ? `TCP ${d.ip}:${d.port}` : `Push/ADMS SN ${d.serial}`}${d.approved ? '' : '  |  menunggu persetujuan'}`);
+  }
 });

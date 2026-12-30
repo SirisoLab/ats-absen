@@ -224,9 +224,41 @@
 
   function deviceLabel(st) {
     if (st.mode === 'demo') return { cls: 'warn', text: 'Mode demo' };
+    const devs = st.devices || [];
+    if (devs.length > 1) {
+      if (st.pending?.length) return { cls: 'warn', text: `${st.pending.length} mesin baru menunggu persetujuan` };
+      if (st.offline?.length) return { cls: st.offline.length === devs.length ? 'err' : 'warn', text: `${devs.length - st.offline.length}/${devs.length} mesin aktif` };
+      return { cls: 'ok', text: `${devs.length} mesin aktif` };
+    }
     if (st.mode === 'adms') return st.lastPush ? { cls: 'ok', text: `Mesin aktif · ${relTime(st.lastPush)}` } : { cls: 'warn', text: 'Menunggu mesin' };
     if (!st.lastSync) return { cls: '', text: 'Belum pernah sinkron' };
     return st.lastSync.ok ? { cls: 'ok', text: `Sinkron ${relTime(st.lastSync.at)}` } : { cls: 'err', text: 'Mesin tidak terhubung' };
+  }
+
+  // ---------- Filter cabang (dipakai Ringkasan, Kehadiran, Laporan, Karyawan) ----------
+  let branchData = null;
+  async function loadBranches(force) {
+    if (!branchData || force) branchData = await api('/branches').catch(() => ({ rows: [], unassigned: 0 }));
+    return branchData;
+  }
+  const branchOn = () => (branchData?.rows.length || 0) > 1;
+  // Nilai filter aktif: '' (semua), id cabang, atau 'none' (belum ada cabang)
+  const branchValue = () => {
+    if (!branchOn()) return '';
+    const v = localStorage.getItem('branch') || '';
+    return v === 'none' || branchData.rows.some((b) => String(b.id) === v) ? v : '';
+  };
+  const branchQ = (prefix = '&') => (branchValue() ? `${prefix}branch=${encodeURIComponent(branchValue())}` : '');
+  const branchName = () => { const v = branchValue(); return v === 'none' ? 'Tanpa cabang' : branchData?.rows.find((b) => String(b.id) === v)?.name || ''; };
+  function branchPicker() {
+    if (!branchOn()) return '';
+    const v = branchValue();
+    return `<select class="branch-pick" aria-label="Cabang"><option value="">Semua cabang</option>
+      ${branchData.rows.map((b) => `<option value="${b.id}" ${String(b.id) === v ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+      ${branchData.unassigned ? `<option value="none" ${v === 'none' ? 'selected' : ''}>Tanpa cabang (${branchData.unassigned})</option>` : ''}</select>`;
+  }
+  function bindBranch(el) {
+    $$('.branch-pick', el).forEach((s) => s.onchange = () => { localStorage.setItem('branch', s.value); render(); });
   }
   async function refreshPill() {
     if (!isAdmin()) return;
@@ -322,5 +354,6 @@
     $, $$, esc, pad, ymd, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
     STATUS, REQ_TYPES, REQ_STATUS, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile,
     state, isAdmin, isHR, isApprover, isEmployee, route, render, go, timers, syncButton, deviceLabel, refreshPill, refreshMe,
+    loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch,
   };
 })();

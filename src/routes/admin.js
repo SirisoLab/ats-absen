@@ -6,7 +6,7 @@ const attendance = require('../attendance');
 const payroll = require('../payroll');
 const files = require('../files');
 const auth = require('../auth');
-const { h, bad, int } = require('./util');
+const { h, bad, int, dateRange } = require('./util');
 const { cleanEmployee, PRIVATE_FIELDS, guardItEdit } = require('../employees');
 const { today, isValidDate, isValidMonth, fmtDate } = require('../time');
 
@@ -34,9 +34,16 @@ function stripPrivate(user, e) {
 }
 
 // ---------- Dashboard ----------
+// ?branch=<id> | none → hanya karyawan cabang itu
+const branchOpt = (req) => {
+  const b = String(req.query.branch || '');
+  return b === 'none' ? { branchId: 'none' } : /^\d+$/.test(b) ? { branchId: Number(b) } : {};
+};
+
 router.get('/dashboard', h((req, res) => {
   const date = isValidDate(req.query.date) ? req.query.date : today();
-  const rows = attendance.daily(date);
+  const bo = branchOpt(req);
+  const rows = attendance.daily(date, bo);
   const count = (st) => rows.filter((r) => st.includes(r.status)).length;
 
   const trend = [];
@@ -45,24 +52,29 @@ router.get('/dashboard', h((req, res) => {
     const dd = new Date(d); dd.setDate(d.getDate() - i);
     const ds = fmtDate(dd);
     if (!attendance.isAnyWorkDay(ds)) continue;
-    const day = attendance.daily(ds).filter((r) => r.shift);
+    const day = attendance.daily(ds, bo).filter((r) => r.shift);
     const present = day.filter((r) => r.status === 'hadir' || r.status === 'terlambat').length;
     const late = day.filter((r) => r.status === 'terlambat').length;
     trend.unshift({ date: ds, total: day.length, present, late });
   }
 
-  const monthRows = attendance.monthly(date.slice(0, 7));
+  const monthRows = attendance.monthly(date.slice(0, 7), bo);
   const sum = (k) => monthRows.reduce((n, r) => n + r[k], 0);
   const month = { workdays: sum('workdays'), hadir: sum('hadir'), terlambat: sum('terlambat'),
     leave: sum('izin') + sum('sakit') + sum('cuti') + sum('dinas'), alpa: sum('alpa'),
     late_deduction: sum('late_deduction') };
-  month.ontime = month.hadir - month.terlambat;
-  month.rate = month.workdays ? Math.round((month.hadir / month.workdays) * 100) : 0;
+  month.ontime = Math.max(0, sum('hadir_kerja') - month.terlambat);
+  month.rate = month.workdays ? Math.min(100, Math.round((sum('hadir_kerja') / month.workdays) * 100)) : 0;
 
+  // Paling disiplin: hari tepat waktu di hari kerja terjadwal (scan di hari libur tidak dihitung),
+  // lalu persentase terhadap hari kerja, lalu total menit telat paling sedikit.
   const star = monthRows.filter((r) => r.workdays > 0)
-    .map((r) => ({ name: r.name, department: r.department, pin: r.pin, ontime: r.hadir - r.terlambat,
-      late_min: r.late_min, rate: Math.round(((r.hadir - r.terlambat) / r.workdays) * 100) }))
-    .sort((a, b) => b.ontime - a.ontime || a.late_min - b.late_min)[0] || null;
+    .map((r) => {
+      const ontime = Math.max(0, r.hadir_kerja - r.terlambat);
+      return { name: r.name, department: r.department, branch: r.branch, pin: r.pin, ontime,
+        late_min: r.late_min, rate: Math.min(100, Math.round((ontime / r.workdays) * 100)) };
+    })
+    .sort((a, b) => b.rate - a.rate || b.ontime - a.ontime || a.late_min - b.late_min)[0] || null;
 
   const checkedIn = rows.filter((r) => r.in).sort((a, b) => a.in.localeCompare(b.in))
     .map((r) => ({ name: r.name, department: r.department, in: r.in, out: r.out, status: r.status,
@@ -72,7 +84,7 @@ router.get('/dashboard', h((req, res) => {
   const wfhToday = rows.filter((r) => r.wfh).length;
 
   res.json(hideMoney(req.user, {
-    date, month, star, checkedIn, scansToday, wfhToday, shift: todayShift,
+    date, month, star, checkedIn, scansToday, wfhToday, shift: todayShift, holiday: rows.find((r) => r.holiday)?.holiday || '',
     total: rows.filter((r) => r.shift || r.in).length,
     hadir: count(['hadir']), terlambat: count(['terlambat']),
     izin: count(['izin', 'sakit', 'cuti', 'dinas']), belum: count(['belum', 'alpa']),
@@ -85,18 +97,23 @@ router.get('/dashboard', h((req, res) => {
 // ---------- Kehadiran ----------
 router.get('/attendance', h((req, res) => {
   const date = isValidDate(req.query.date) ? req.query.date : today();
-  res.json(hideMoney(req.user, { date, rows: attendance.daily(date) }));
+  res.json(hideMoney(req.user, { date, rows: attendance.daily(date, branchOpt(req)) }));
 }));
 
 router.get('/logs', h((req, res) => {
   const date = isValidDate(req.query.date) ? req.query.date : today();
+  const bo = branchOpt(req);
+  const where = bo.branchId === 'none' ? 'AND e.branch_id IS NULL' : bo.branchId ? 'AND e.branch_id = ?' : '';
   const rows = db.prepare(`
     SELECT l.id, l.pin, l.ts, l.source, e.name, e.id AS employee_id,
-      o.lat, o.lng, o.accuracy, o.selfie_id, o.mode, o.note
+      o.lat, o.lng, o.accuracy, o.selfie_id, o.mode, o.note,
+      d.name AS device, db.name AS device_branch
     FROM logs l
     LEFT JOIN employees e ON e.pin = l.pin
     LEFT JOIN online_logs o ON o.employee_id = e.id AND o.ts = l.ts
-    WHERE l.ts LIKE ? ORDER BY l.ts DESC`).all(`${date}%`);
+    LEFT JOIN devices d ON d.id = l.device_id
+    LEFT JOIN branches db ON db.id = d.branch_id
+    WHERE l.ts LIKE ? ${where} ORDER BY l.ts DESC`).all(`${date}%`, ...(typeof bo.branchId === 'number' ? [bo.branchId] : []));
   res.json({ date, rows });
 }));
 
@@ -119,13 +136,14 @@ router.delete('/leaves/:id', h((req, res) => {
 router.get('/employees', h((req, res) => {
   const rows = db.prepare(`
     SELECT e.id, e.pin, e.nik, e.name, e.department, e.position, e.shift_id, e.active, e.role, e.phone,
-      e.employment_status, e.photo_id, e.supervisor_id, e.salary_basic, e.field_work,
+      e.employment_status, e.photo_id, e.supervisor_id, e.salary_basic, e.field_work, e.branch_id,
       (e.password_hash IS NOT NULL) AS has_password,
-      s.name AS shift_name, sup.name AS supervisor_name,
+      s.name AS shift_name, sup.name AS supervisor_name, b.name AS branch,
       (SELECT MAX(ts) FROM logs WHERE pin = e.pin) AS last_scan
     FROM employees e
     LEFT JOIN shifts s ON s.id = e.shift_id
     LEFT JOIN employees sup ON sup.id = e.supervisor_id
+    LEFT JOIN branches b ON b.id = e.branch_id
     ORDER BY e.active DESC, e.name COLLATE NOCASE`).all();
   if (req.user.isIT) for (const r of rows) { delete r.nik; delete r.phone; delete r.salary_basic; }
   res.json({ rows });
@@ -196,10 +214,10 @@ router.delete('/employees/:id', h((req, res) => {
 }));
 
 router.post('/employees/import-device', h(async (req, res) => {
-  if (getSettings().device_mode !== 'tcp') throw bad('Impor dari mesin hanya tersedia di mode TCP/IP.');
-  const users = await device.fetchDeviceUsers();
-  const ins = db.prepare('INSERT OR IGNORE INTO employees(pin, name, shift_id) VALUES (?, ?, (SELECT MIN(id) FROM shifts))');
-  const added = tx(() => users.reduce((n, u) => n + Number(ins.run(u.pin, u.name || `Pengguna ${u.pin}`).changes), 0));
+  if (getSettings().device_mode === 'demo') throw bad('Impor dari mesin tidak tersedia di mode demo.');
+  const users = await device.fetchDeviceUsers(req.body?.device_id ? Number(req.body.device_id) : null);
+  const ins = db.prepare('INSERT OR IGNORE INTO employees(pin, name, shift_id, branch_id) VALUES (?, ?, (SELECT MIN(id) FROM shifts), ?)');
+  const added = tx(() => users.reduce((n, u) => n + Number(ins.run(u.pin, u.name || `Pengguna ${u.pin}`, u.branch_id ?? null).changes), 0));
   res.json({ found: users.length, added });
 }));
 
@@ -241,7 +259,7 @@ router.put('/late-rules', h((req, res) => {
 // ---------- Laporan ----------
 router.get('/report', h((req, res) => {
   const month = isValidMonth(req.query.month) ? req.query.month : today().slice(0, 7);
-  res.json(hideMoney(req.user, { month, rows: attendance.monthly(month) }));
+  res.json(hideMoney(req.user, { month, rows: attendance.monthly(month, branchOpt(req)) }));
 }));
 
 const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -296,11 +314,132 @@ router.get('/payroll.csv', h((req, res) => {
 }));
 
 // ---------- Mesin ----------
+const optId = (v) => (v ? Number(v) : null);
 router.get('/device/status', (req, res) => res.json(device.status()));
-router.post('/device/test', h(async (req, res) => res.json(await device.testConnection())));
-router.post('/device/sync', h(async (req, res) => res.json(await device.syncNow())));
+router.post('/device/test', h(async (req, res) => res.json(await device.testConnection(optId(req.body?.device_id)))));
+router.post('/device/sync', h(async (req, res) => res.json(await device.syncNow(optId(req.body?.device_id)))));
 router.get('/device/history', h((req, res) => {
-  res.json({ rows: db.prepare('SELECT * FROM sync_history ORDER BY id DESC LIMIT 20').all() });
+  const id = optId(req.query.device_id);
+  res.json({ rows: db.prepare(`SELECT h.*, d.name AS device FROM sync_history h LEFT JOIN devices d ON d.id = h.device_id
+    ${id ? 'WHERE h.device_id = ?' : ''} ORDER BY h.id DESC LIMIT 30`).all(...(id ? [id] : [])) });
+}));
+
+const IP_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
+function cleanDevice(b, existing) {
+  const v = {
+    name: String(b.name ?? existing?.name ?? '').trim().slice(0, 60),
+    serial: String(b.serial ?? existing?.serial ?? '').trim().toUpperCase().slice(0, 32),
+    branch_id: 'branch_id' in b ? optId(b.branch_id) : existing?.branch_id ?? null,
+    mode: b.mode ?? existing?.mode ?? 'tcp',
+    ip: String(b.ip ?? existing?.ip ?? '').trim(),
+    port: int(b.port ?? existing?.port ?? 4370) || 4370,
+    approved: 'approved' in b ? (b.approved ? 1 : 0) : existing?.approved ?? 1,
+  };
+  if (!v.name) throw bad('Nama mesin wajib diisi.');
+  if (!['tcp', 'adms'].includes(v.mode)) throw bad('Mode mesin tidak valid.');
+  if (v.serial && !/^[A-Z0-9_-]{4,32}$/.test(v.serial)) throw bad('Nomor seri hanya huruf/angka.');
+  if (v.mode === 'tcp' && !IP_RE.test(v.ip)) throw bad('Alamat IP mesin tidak valid.');
+  if (v.mode === 'adms' && !v.serial) throw bad('Mesin Push/ADMS wajib diisi nomor serinya (label SN di mesin).');
+  if (v.port < 1 || v.port > 65535) throw bad('Port tidak valid.');
+  if (v.branch_id && !db.prepare('SELECT 1 FROM branches WHERE id = ?').get(v.branch_id)) throw bad('Cabang tidak ditemukan.');
+  return v;
+}
+const saveErr = (e) => { if (/UNIQUE/.test(e.message)) throw bad('Nomor seri sudah dipakai mesin lain.'); throw e; };
+
+router.post('/devices', h((req, res) => {
+  const v = cleanDevice(req.body || {}, null);
+  try {
+    const id = db.prepare('INSERT INTO devices(name, serial, branch_id, mode, ip, port, approved) VALUES (?,?,?,?,?,?,?)')
+      .run(v.name, v.serial, v.branch_id, v.mode, v.ip, v.port, 1).lastInsertRowid;
+    device.scheduleAutoSync();
+    res.json({ id: Number(id) });
+  } catch (e) { saveErr(e); }
+}));
+router.put('/devices/:id', h((req, res) => {
+  const existing = device.getDevice(Number(req.params.id));
+  const v = cleanDevice(req.body || {}, existing);
+  try {
+    db.prepare('UPDATE devices SET name = ?, serial = ?, branch_id = ?, mode = ?, ip = ?, port = ?, approved = ? WHERE id = ?')
+      .run(v.name, v.serial, v.branch_id, v.mode, v.ip, v.port, v.approved, existing.id);
+  } catch (e) { saveErr(e); }
+  device.scheduleAutoSync();
+  res.json({ ok: true });
+}));
+router.delete('/devices/:id', h((req, res) => {
+  const d = device.getDevice(Number(req.params.id));
+  db.prepare('DELETE FROM devices WHERE id = ?').run(d.id); // log tetap ada, hanya tanda mesinnya dilepas
+  res.json({ ok: true });
+}));
+
+// ---------- Hari libur ----------
+const holidays = require('../holidays');
+router.get('/holidays', h((req, res) => {
+  const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : today().slice(0, 4);
+  res.json({ year, rows: holidays.list(year), kinds: holidays.KINDS, presetYears: Object.keys(holidays.PRESETS) });
+}));
+// Satu tanggal, atau rentang (date..date_to) dengan keterangan yang sama, mis. libur bersama perusahaan
+router.post('/holidays', h((req, res) => {
+  const b = req.body || {};
+  const v = holidays.clean(b);
+  const to = b.date_to ? holidays.clean({ ...b, date: b.date_to }).date : v.date;
+  if (to < v.date) throw bad('Tanggal akhir harus setelah tanggal mulai.');
+  const days = dateRange(v.date, to);
+  if (days.length > 31) throw bad('Rentang libur maksimal 31 hari.');
+  const added = tx(() => days.reduce((n, d) => n + (holidays.upsert({ ...v, date: d }) ? 1 : 0), 0));
+  res.json({ added, days: days.length });
+}));
+router.post('/holidays/preset', h((req, res) => {
+  const list = holidays.PRESETS[req.body?.year];
+  if (!list) throw bad('Daftar resmi untuk tahun itu belum tersedia. Tambahkan manual atau impor dari Excel.');
+  const added = tx(() => list.reduce((n, [date, name, kind]) => n + (holidays.upsert({ date, name, kind }) ? 1 : 0), 0));
+  res.json({ added, total: list.length });
+}));
+router.delete('/holidays/:id', h((req, res) => {
+  db.prepare('DELETE FROM holidays WHERE id = ?').run(Number(req.params.id));
+  res.json({ ok: true });
+}));
+
+// ---------- Cabang ----------
+router.get('/branches', h((req, res) => {
+  res.json({ rows: db.prepare(`SELECT b.*,
+      (SELECT COUNT(*) FROM employees e WHERE e.branch_id = b.id AND e.active = 1) AS employees,
+      (SELECT COUNT(*) FROM devices d WHERE d.branch_id = b.id AND d.approved = 1) AS devices
+    FROM branches b ORDER BY b.name COLLATE NOCASE`).all(),
+    unassigned: db.prepare('SELECT COUNT(*) AS n FROM employees WHERE branch_id IS NULL AND active = 1').get().n });
+}));
+function cleanBranch(b) {
+  const v = { name: String(b.name || '').trim().slice(0, 60), address: String(b.address || '').trim().slice(0, 200) };
+  if (!v.name) throw bad('Nama cabang wajib diisi.');
+  return v;
+}
+const branchErr = (e) => { if (/UNIQUE/.test(e.message)) throw bad('Nama cabang sudah ada.'); throw e; };
+router.post('/branches', h((req, res) => {
+  const v = cleanBranch(req.body || {});
+  try { res.json({ id: Number(db.prepare('INSERT INTO branches(name, address) VALUES (?, ?)').run(v.name, v.address).lastInsertRowid) }); }
+  catch (e) { branchErr(e); }
+}));
+router.put('/branches/:id', h((req, res) => {
+  const v = cleanBranch(req.body || {});
+  try { db.prepare('UPDATE branches SET name = ?, address = ? WHERE id = ?').run(v.name, v.address, Number(req.params.id)); }
+  catch (e) { branchErr(e); }
+  res.json({ ok: true });
+}));
+router.delete('/branches/:id', h((req, res) => {
+  db.prepare('DELETE FROM branches WHERE id = ?').run(Number(req.params.id)); // karyawan & mesinnya jadi "tanpa cabang"
+  res.json({ ok: true });
+}));
+// Isi cabang karyawan yang belum punya cabang: cabang mesin tempat ia paling sering scan (60 hari terakhir).
+router.post('/branches/auto-assign', h((req, res) => {
+  const since = fmtDate(new Date(Date.now() - 60 * 864e5));
+  const rows = db.prepare(`SELECT e.id, d.branch_id, COUNT(*) AS n FROM logs l
+      JOIN employees e ON e.pin = l.pin JOIN devices d ON d.id = l.device_id
+    WHERE e.branch_id IS NULL AND d.branch_id IS NOT NULL AND l.ts >= ?
+    GROUP BY e.id, d.branch_id ORDER BY e.id, n DESC`).all(`${since} 00:00:00`);
+  const best = new Map();
+  for (const r of rows) if (!best.has(r.id)) best.set(r.id, r.branch_id);
+  const up = db.prepare('UPDATE employees SET branch_id = ? WHERE id = ? AND branch_id IS NULL');
+  const n = tx(() => [...best].reduce((a, [id, b]) => a + Number(up.run(b, id).changes), 0));
+  res.json({ assigned: n });
 }));
 
 // ---------- Pengaturan ----------

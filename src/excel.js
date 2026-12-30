@@ -267,6 +267,7 @@ const EMP_COLS = [
   { h: 'ID', key: 'pin', type: 'id', req: true, width: 10, ex: '102', aliases: ['ID Karyawan', 'ID Mesin', 'PIN', 'ID Personil', 'No ID', 'User ID', 'AC-No'] },
   { h: 'Nama', key: 'name', req: true, width: 26, ex: 'Hanz Pratama', aliases: ['Nama Karyawan', 'Nama Lengkap', 'Nama Personil', 'Name'], note: 'Wajib untuk karyawan baru.' },
   { h: 'Departemen', key: 'department', width: 16, ex: 'Penjualan', aliases: ['Divisi', 'Bagian', 'Department'] },
+  { h: 'Cabang', key: 'branch', width: 16, ex: 'Kantor Pusat', aliases: ['Branch', 'Lokasi', 'Kantor', 'Area'], note: 'Nama cabang. Cabang baru dibuat otomatis. Isi "-" untuk mengosongkan.' },
   { h: 'Jabatan', key: 'position', width: 18, ex: 'Sales Lapangan', aliases: ['Posisi', 'Position'] },
   { h: 'Jadwal kerja', key: 'shift', width: 14, ex: 'Reguler', aliases: ['Shift', 'Jadwal'], note: 'Nama jadwal yang sudah ada di Pengaturan.' },
   { h: 'ID atasan', key: 'supervisor', type: 'id', width: 10, ex: '17', aliases: ['Atasan', 'ID Atasan Langsung'], note: 'ID karyawan atasan langsung. Isi "-" untuk menghapus.' },
@@ -307,8 +308,8 @@ const DATASETS = {
     importNote: 'Baris dengan ID yang sudah ada akan diperbarui, ID baru ditambahkan. Sel kosong = tidak diubah, isi "-" untuk mengosongkan.',
     cols: EMP_COLS,
     export() {
-      const rows = db.prepare(`SELECT e.*, s.name AS shift, sup.pin AS supervisor FROM employees e
-        LEFT JOIN shifts s ON s.id = e.shift_id LEFT JOIN employees sup ON sup.id = e.supervisor_id
+      const rows = db.prepare(`SELECT e.*, s.name AS shift, sup.pin AS supervisor, br.name AS branch FROM employees e
+        LEFT JOIN shifts s ON s.id = e.shift_id LEFT JOIN employees sup ON sup.id = e.supervisor_id LEFT JOIN branches br ON br.id = e.branch_id
         ORDER BY e.active DESC, e.name COLLATE NOCASE`).all();
       return { rows };
     },
@@ -316,6 +317,8 @@ const DATASETS = {
       const shifts = new Map(db.prepare('SELECT id, name FROM shifts').all().map((s) => [norm(s.name), s.id]));
       const defShift = db.prepare('SELECT MIN(id) AS id FROM shifts').get().id;
       const getByPin = db.prepare('SELECT * FROM employees WHERE pin = ?');
+      const branches = new Map(db.prepare('SELECT id, name FROM branches').all().map((x) => [norm(x.name), x.id]));
+      const newBranches = new Set();
       const skipped = EMP_COLS.filter((c) => c.private && user.isIT && sheet.present.has(c.key));
       if (skipped.length) res.warnings.push(`Kolom data pribadi & gaji diabaikan untuk peran IT: ${skipped.map((c) => c.h).join(', ')}.`);
       const supLinks = [];
@@ -326,7 +329,7 @@ const DATASETS = {
           const ex = getByPin.get(pin);
           const b = ex ? { ...ex } : { pin, active: 1, role: 'karyawan', employment_status: 'tetap', shift_id: defShift };
           for (const c of EMP_COLS) {
-            if (['pin', 'shift', 'supervisor'].includes(c.key) || !sheet.present.has(c.key)) continue;
+            if (['pin', 'shift', 'supervisor', 'branch'].includes(c.key) || !sheet.present.has(c.key)) continue;
             if (c.private && user.isIT) continue;
             if (isBlank(v[c.key])) continue;
             b[c.key] = isClear(v[c.key]) ? (c.type === 'money' ? 0 : '') : parseCell(c, v[c.key]);
@@ -335,6 +338,17 @@ const DATASETS = {
             const id = shifts.get(norm(text(v.shift)));
             if (!id) throw bad(`Jadwal kerja "${text(v.shift)}" belum ada. Buat dulu di Pengaturan → Jadwal kerja.`);
             b.shift_id = id;
+          }
+          if (sheet.present.has('branch') && !isBlank(v.branch)) {
+            if (isClear(v.branch)) b.branch_id = null;
+            else {
+              const name = text(v.branch).trim().slice(0, 60);
+              if (!branches.has(norm(name))) {
+                branches.set(norm(name), Number(db.prepare('INSERT INTO branches(name) VALUES (?)').run(name).lastInsertRowid));
+                newBranches.add(name);
+              }
+              b.branch_id = branches.get(norm(name));
+            }
           }
           guardItEdit(user, ex, b);
           const clean = cleanEmployee(b, ex?.id);
@@ -351,6 +365,7 @@ const DATASETS = {
           }
         } catch (e) { rowError(res, n, e); }
       }
+      if (newBranches.size) res.warnings.push(`Cabang baru dibuat: ${[...newBranches].join(', ')}.`);
       // Atasan diproses setelah semua baris masuk, agar boleh merujuk karyawan baru di berkas yang sama.
       for (const [n, pin, supPin] of supLinks) {
         try {
@@ -451,6 +466,38 @@ const DATASETS = {
     },
   },
 
+  libur: {
+    title: 'Hari libur', sheet: 'Hari libur',
+    desc: 'Libur nasional, cuti bersama, dan libur perusahaan. Tanggal ini tidak dihitung alpa.',
+    importNote: 'Tanggal yang sudah ada diperbarui keterangannya, tanggal baru ditambahkan. Libur lain tidak dihapus.',
+    cols: [
+      { h: 'Tanggal', key: 'date', type: 'date', req: true, width: 12, ex: '2027-08-17', aliases: ['Tgl', 'Date'] },
+      { h: 'Keterangan', key: 'name', req: true, width: 34, ex: 'Proklamasi Kemerdekaan', aliases: ['Nama libur', 'Libur', 'Nama', 'Hari libur'] },
+      { h: 'Jenis', key: 'kind', width: 16, ex: 'Libur nasional', aliases: ['Tipe', 'Kategori'], note: 'Libur nasional, Cuti bersama, atau Libur perusahaan. Kosong = Libur nasional.' },
+    ],
+    export() {
+      const { KINDS } = require('./holidays');
+      return { rows: db.prepare('SELECT * FROM holidays ORDER BY date').all().map((r) => ({ ...r, kind: KINDS[r.kind] || r.kind })) };
+    },
+    import(sheet, res) {
+      const holidays = require('./holidays');
+      const byLabel = new Map(Object.entries(holidays.KINDS).flatMap(([k, l]) => [[norm(l), k], [norm(k), k], [norm(k.replace('_', ' ')), k]]));
+      for (const { n, v } of sheet.rows) {
+        try {
+          const date = required(col(this.cols, 'date'), v.date);
+          const name = required(col(this.cols, 'name'), v.name);
+          let kind = 'nasional';
+          if (!isBlank(v.kind)) {
+            kind = byLabel.get(norm(text(v.kind)));
+            if (!kind) throw bad(`Jenis "${text(v.kind)}" tidak dikenal. Pakai: ${Object.values(holidays.KINDS).join(', ')}.`);
+          }
+          if (holidays.upsert(holidays.clean({ date, name, kind }))) res.created++; else res.updated++;
+        } catch (e) { rowError(res, n, e); }
+      }
+      res.unit = 'hari libur';
+    },
+  },
+
   log: {
     title: 'Log scan', sheet: 'Log scan', period: 'range', maxDays: 400,
     desc: 'Data mentah scan dari mesin dan absen online.',
@@ -464,18 +511,36 @@ const DATASETS = {
       { h: 'Tanggal', key: 'date', type: 'date', importOnly: true, aliases: ['Tgl', 'Date'] },
       { h: 'Jam', key: 'time', type: 'time', importOnly: true, aliases: ['Jam scan', 'Time'] },
       { h: 'Sumber', key: 'source', width: 16, exportOnly: true },
+      { h: 'Mesin', key: 'device', width: 24, aliases: ['Nama mesin', 'SN', 'SN mesin', 'Serial', 'Device', 'Terminal'], note: 'Opsional: nama mesin, nomor seri (SN), atau IP mesin yang terdaftar di Mesin & cabang.' },
+      { h: 'Cabang', key: 'branch', width: 16, exportOnly: true },
     ],
     needs: (present) => present.has('pin') && (present.has('ts') || (present.has('date') && present.has('time'))),
     needsText: 'ID dan Waktu (atau Tanggal + Jam)',
     export({ from, to, all }) {
-      const rows = db.prepare(`SELECT l.pin, l.ts, l.source, e.name FROM logs l LEFT JOIN employees e ON e.pin = l.pin
+      const rows = db.prepare(`SELECT l.pin, l.ts, l.source, e.name, d.name AS device, b.name AS branch FROM logs l LEFT JOIN employees e ON e.pin = l.pin
+        LEFT JOIN devices d ON d.id = l.device_id LEFT JOIN branches b ON b.id = d.branch_id
         ${all ? '' : 'WHERE l.ts >= ? AND l.ts <= ?'} ORDER BY l.ts`).all(...(all ? [] : [`${from} 00:00:00`, `${to} 23:59:59`]));
       for (const r of rows) r.source = SOURCE[r.source] || r.source;
       return { rows };
     },
     import(sheet, res) {
       const cols = this.cols;
-      const ins = db.prepare("INSERT OR IGNORE INTO logs(pin, ts, source) VALUES (?, ?, 'import')");
+      const ins = db.prepare("INSERT OR IGNORE INTO logs(pin, ts, source, device_id) VALUES (?, ?, 'import', ?)");
+      const devices = db.prepare('SELECT id, name, serial, ip FROM devices').all();
+      const unknownDev = new Set();
+      // Cocokkan teks kolom Mesin: nama mesin persis, nomor seri, atau alamat IP yang tertulis di dalamnya.
+      const findDevice = (raw) => {
+        const t = text(raw).trim();
+        if (!t) return null;
+        const byName = devices.find((x) => norm(x.name) === norm(t));
+        if (byName) return byName.id;
+        const up = t.toUpperCase();
+        const bySerial = devices.find((x) => x.serial && up.includes(x.serial.toUpperCase()));
+        if (bySerial) return bySerial.id;
+        const byIp = devices.find((x) => x.ip && new RegExp(`(^|[^\\d.])${x.ip.replace(/\./g, '\\.')}($|[^\\d.])`).test(t));
+        if (byIp) return byIp.id;
+        unknownDev.add(t); return null;
+      };
       const known = new Set(db.prepare('SELECT pin FROM employees').all().map((e) => e.pin));
       const unknown = new Set();
       const limit = `${today()} 23:59:59`;
@@ -490,11 +555,13 @@ const DATASETS = {
             try { ts = `${d} ${parseTime(v.time, true)}`; } catch (e) { throw bad(`Kolom "Jam": ${e.message}`); }
           }
           if (ts > limit) throw bad(`Waktu ${ts} ada di masa depan.`);
-          if (Number(ins.run(pin, ts).changes)) res.created++; else res.skipped++;
+          const devId = sheet.present.has('device') && !isBlank(v.device) ? findDevice(v.device) : null;
+          if (Number(ins.run(pin, ts, devId).changes)) res.created++; else res.skipped++;
           if (!known.has(pin)) unknown.add(pin);
         } catch (e) { rowError(res, n, e); }
       }
       if (res.skipped) res.warnings.push(`${res.skipped} scan sudah ada sebelumnya, dilewati.`);
+      if (unknownDev.size) res.warnings.push(`Mesin tidak dikenal (scan tetap disimpan tanpa mesin): ${[...unknownDev].slice(0, 5).join(', ')}${unknownDev.size > 5 ? ', …' : ''}. Daftarkan dulu di Mesin & cabang bila ingin scan ditandai cabangnya.`);
       if (unknown.size) res.warnings.push(`${unknown.size} ID belum terdaftar sebagai karyawan (${[...unknown].slice(0, 10).join(', ')}${unknown.size > 10 ? ', …' : ''}). Scan tetap disimpan, daftarkan karyawannya agar masuk rekap.`);
       res.unit = 'scan';
     },
@@ -636,7 +703,7 @@ const DATASETS = {
     desc: 'Jam masuk/pulang, status, dan keterlambatan per karyawan per hari (hasil olahan).',
     cols: [
       { h: 'Tanggal', key: 'date', width: 12 }, { h: 'ID', key: 'pin', width: 10 }, { h: 'Nama', key: 'name', width: 24 },
-      { h: 'Departemen', key: 'department', width: 16 }, { h: 'Jadwal', key: 'sched', width: 13 },
+      { h: 'Departemen', key: 'department', width: 16 }, { h: 'Cabang', key: 'branch', width: 14 }, { h: 'Jadwal', key: 'sched', width: 13 },
       { h: 'Masuk', key: 'in', width: 8 }, { h: 'Pulang', key: 'out', width: 8 }, { h: 'Status', key: 'status', width: 16 },
       { h: 'Telat (menit)', key: 'late_min', type: 'int', width: 10 },
       { h: 'Potongan telat', key: 'late_deduction', type: 'money', private: true, width: 13 },
@@ -645,10 +712,10 @@ const DATASETS = {
       { h: 'Catatan keterangan', key: 'note', width: 22 },
       { h: 'WFH', key: 'wfh', type: 'bool', width: 7 }, { h: 'Absen online', key: 'online', type: 'bool', width: 9 },
     ],
-    export({ from, to }) {
+    export({ from, to, branch }) {
       const rows = [];
       for (const d of dateRange(from, to)) {
-        for (const r of attendance.daily(d)) {
+        for (const r of attendance.daily(d, { branchId: branch })) {
           rows.push({ ...r, sched: r.shift ? `${r.shift.start}–${r.shift.end}` : 'Libur', status: STATUS[r.status] || r.status,
             note: r.leave?.note || '' });
         }
@@ -662,6 +729,7 @@ const DATASETS = {
     desc: 'Ringkasan hadir, telat, izin, alpa per karyawan, plus kode harian.',
     cols: [
       { h: 'ID', key: 'pin', width: 10 }, { h: 'Nama', key: 'name', width: 24 }, { h: 'Departemen', key: 'department', width: 16 },
+      { h: 'Cabang', key: 'branch', width: 14 },
       { h: 'Hari kerja', key: 'workdays', type: 'int', width: 8 }, { h: 'Hadir', key: 'hadir', type: 'int', width: 7 },
       { h: 'WFH', key: 'wfh', type: 'int', width: 6 }, { h: 'Terlambat', key: 'terlambat', type: 'int', width: 8 },
       { h: 'Total telat (menit)', key: 'late_min', type: 'int', width: 10 },
@@ -672,8 +740,8 @@ const DATASETS = {
       { h: 'Tanpa surat', key: 'nodoc', type: 'int', width: 8 },
       { h: 'Potongan tidak masuk', key: 'day_deduction', type: 'money', private: true, width: 13 },
     ],
-    export({ month }) {
-      const rows = attendance.monthly(month);
+    export({ month, branch }) {
+      const rows = attendance.monthly(month, { branchId: branch });
       const extra = daysOfMonth(month).map((d) => ({ h: d.slice(8), key: `d${d.slice(8)}`, width: 11 }));
       for (const r of rows) {
         r.day_deduction = r.absent_deduction + r.nodoc_deduction;
@@ -745,8 +813,8 @@ const DATASETS = {
 };
 
 // Urutan dalam satu berkas backup: yang dirujuk lebih dulu (jadwal → karyawan → data lain).
-const BACKUP_ORDER = ['jadwal', 'potongan_telat', 'karyawan', 'keterangan', 'penyesuaian', 'kunjungan', 'pengajuan', 'online', 'log'];
-const IMPORT_ORDER = ['jadwal', 'potongan_telat', 'karyawan', 'keterangan', 'penyesuaian', 'kunjungan', 'log'];
+const BACKUP_ORDER = ['jadwal', 'potongan_telat', 'libur', 'karyawan', 'keterangan', 'penyesuaian', 'kunjungan', 'pengajuan', 'online', 'log'];
+const IMPORT_ORDER = ['jadwal', 'potongan_telat', 'libur', 'karyawan', 'keterangan', 'penyesuaian', 'kunjungan', 'log'];
 
 function rowError(res, n, e) {
   if (!e.status) {
@@ -861,6 +929,7 @@ async function exportWorkbook(key, q, user) {
   let suffix = '';
   if (ds.period === 'range') { Object.assign(params, checkRange(q, ds.maxDays || 400)); suffix = `-${params.from}_${params.to}`; }
   if (ds.period === 'month') { params.month = checkMonth(q); suffix = `-${params.month}`; }
+  if (q.branch === 'none' || /^\d+$/.test(q.branch || '')) params.branch = q.branch === 'none' ? 'none' : Number(q.branch);
   const out = ds.export(params);
   const cols = [...colsFor(ds, user, 'export'), ...(out.extraCols || [])];
   addSheet(wb, ds.sheet, cols, out.rows, { totals: out.totals });

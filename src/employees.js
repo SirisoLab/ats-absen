@@ -27,6 +27,7 @@ function cleanEmployee(b, id = null) {
   for (const f of MONEY_FIELDS) { v[f] = int(b[f]); if (v[f] < 0) throw bad('Nominal gaji tidak boleh negatif.'); }
   v.shift_id = b.shift_id ? Number(b.shift_id) : null;
   v.supervisor_id = b.supervisor_id ? Number(b.supervisor_id) : null;
+  if ('branch_id' in b) v.branch_id = b.branch_id ? Number(b.branch_id) : null; // tidak dikirim = tidak diubah
   if (id && v.supervisor_id === Number(id)) throw bad('Atasan tidak boleh dirinya sendiri.');
   v.role = ROLES.includes(b.role) ? b.role : 'karyawan';
   v.active = b.active === false || b.active === 0 || b.active === '0' ? 0 : 1;

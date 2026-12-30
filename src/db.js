@@ -158,6 +158,41 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- Hari libur nasional, cuti bersama, dan libur perusahaan: bukan hari kerja, tidak dihitung alpa
+CREATE TABLE IF NOT EXISTS holidays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'nasional',
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Cabang / lokasi kantor
+CREATE TABLE IF NOT EXISTS branches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  address TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- Mesin absensi. mode tcp = server menarik data lewat LAN; adms = mesin mengirim sendiri (push).
+-- approved 0 = mesin push baru yang belum disetujui admin (datanya ditolak dulu, mesin akan mengirim ulang).
+CREATE TABLE IF NOT EXISTS devices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  serial TEXT NOT NULL DEFAULT '',
+  branch_id INTEGER REFERENCES branches(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL DEFAULT 'tcp',
+  ip TEXT NOT NULL DEFAULT '',
+  port INTEGER NOT NULL DEFAULT 4370,
+  approved INTEGER NOT NULL DEFAULT 1,
+  last_seen TEXT,
+  last_ip TEXT NOT NULL DEFAULT '',
+  info TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_serial ON devices(serial) WHERE serial <> '';
 `);
 
 // ---------- Migrasi kolom (aman dijalankan berulang) ----------
@@ -199,6 +234,9 @@ const EMP_COLS = {
   field_work: 'INTEGER NOT NULL DEFAULT 0',   // karyawan lapangan (sales outdoor): boleh absen online tiap hari kerja
 };
 for (const [c, d] of Object.entries(EMP_COLS)) addColumn('employees', c, d);
+addColumn('employees', 'branch_id', 'INTEGER REFERENCES branches(id) ON DELETE SET NULL');
+addColumn('logs', 'device_id', 'INTEGER REFERENCES devices(id) ON DELETE SET NULL');
+addColumn('sync_history', 'device_id', 'INTEGER REFERENCES devices(id) ON DELETE SET NULL');
 addColumn('leaves', 'has_document', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leaves', 'request_id', 'INTEGER');
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_emp_nik ON employees(nik) WHERE nik <> ''");
@@ -250,6 +288,18 @@ if (db.prepare('SELECT COUNT(*) AS n FROM late_rules').get().n === 0) {
   ins.run(5, 15, 20000);
   ins.run(16, 30, 40000);
 }
+
+// Satu mesin lama (dari Pengaturan) → baris pertama di tabel mesin, cabang "Kantor Pusat".
+if (db.prepare('SELECT COUNT(*) AS n FROM devices').get().n === 0) {
+  const s = Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map((r) => [r.key, r.value]));
+  db.prepare("INSERT OR IGNORE INTO branches(name) VALUES ('Kantor Pusat')").run();
+  const branchId = db.prepare("SELECT id FROM branches WHERE name = 'Kantor Pusat'").get().id;
+  const devId = db.prepare(`INSERT INTO devices(name, serial, branch_id, mode, ip, port) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run('BioFinger AF-201', (s.adms_serial || '').trim(), branchId, s.device_mode === 'adms' ? 'adms' : 'tcp',
+      s.device_ip || '', Number(s.device_port) || 4370).lastInsertRowid;
+  db.prepare('UPDATE logs SET device_id = ? WHERE device_id IS NULL AND source IN (\'tcp\', \'adms\')').run(devId);
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_logs_device ON logs(device_id)');
 
 function getSettings() {
   const out = {};

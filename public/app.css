@@ -744,3 +744,23 @@ textarea { resize: vertical; }
 /* Pengaturan: penjelasan aturan scan */
 .rule-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink-2); line-height: 1.5; }
 .rule-list b { font-weight: 500; color: var(--ink); }
+
+/* Mesin & cabang */
+.dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; }
+.dev-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.dev-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dev-top h3 { margin: 0; font-size: 16px; font-weight: 500; }
+.dev-card .kv { grid-template-columns: 112px 1fr; }
+.dev-card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.dev-msg { margin: 0; min-height: 0; }
+.dev-msg:empty { display: none; }
+.pending-card { border: 1px solid var(--late); background: linear-gradient(180deg, var(--late-soft), rgba(255,255,255,.7)); }
+.pending-card .device-row { gap: 10px; }
+.branch-pick { width: auto; min-width: 150px; max-width: 220px; }
+.hero .sub .branch-pick { height: 34px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
+
+/* Hari libur */
+.hol-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.hol-form { display: grid; grid-template-columns: 150px 150px minmax(180px, 1fr) 160px auto; gap: 10px; align-items: end; margin-bottom: 14px; }
+#hol-body .table-wrap { padding: 0; }
+@media (max-width: 900px) { .hol-form { grid-template-columns: 1fr 1fr; } .hol-form .field:nth-child(3) { grid-column: 1 / -1; } }

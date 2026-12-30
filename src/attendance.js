@@ -31,15 +31,20 @@ function loadShifts() {
 
 // Hari ini termasuk hari kerja di shift mana pun? (dipakai untuk grafik tren)
 function isAnyWorkDay(date) {
+  if (require('./holidays').isHoliday(date)) return false;
   const dow = new Date(`${date}T00:00:00`).getDay();
   return !!db.prepare('SELECT 1 FROM shift_days WHERE dow = ? LIMIT 1').get(dow);
 }
 
-function loadContext(from, to, { employeeIds = null, includeInactive = false } = {}) {
+function loadContext(from, to, { employeeIds = null, includeInactive = false, branchId = null } = {}) {
   const { shifts, shiftById } = loadShifts();
-  let employees = db.prepare(`SELECT id, pin, name, department, position, shift_id, active, supervisor_id
-    FROM employees ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY name COLLATE NOCASE`).all();
+  let employees = db.prepare(`SELECT e.id, e.pin, e.name, e.department, e.position, e.shift_id, e.active, e.supervisor_id,
+      e.branch_id, b.name AS branch
+    FROM employees e LEFT JOIN branches b ON b.id = e.branch_id
+    ${includeInactive ? '' : 'WHERE e.active = 1'} ORDER BY e.name COLLATE NOCASE`).all();
   if (employeeIds) { const set = new Set(employeeIds); employees = employees.filter((e) => set.has(e.id)); }
+  if (branchId === 'none') employees = employees.filter((e) => !e.branch_id);
+  else if (branchId) employees = employees.filter((e) => e.branch_id === Number(branchId));
 
   const scans = new Map(); // "pin|date" -> [{t, source}]
   const rows = db.prepare('SELECT pin, ts, source FROM logs WHERE ts >= ? AND ts <= ? ORDER BY ts')
@@ -61,6 +66,7 @@ function loadContext(from, to, { employeeIds = null, includeInactive = false } =
   const s = getSettings();
   return {
     shifts, shiftById, employees, scans, leaves, wfh,
+    holidays: require('./holidays').holidayMap(from, to),
     rules: getLateRules(),
     absentRate: Number(s.deduct_absent_per_day) || 0,
     nodocRate: Number(s.deduct_nodoc_per_day) || 0,
@@ -71,7 +77,8 @@ function loadContext(from, to, { employeeIds = null, includeInactive = false } =
 function evaluate(emp, date, ctx) {
   const shift = ctx.shiftById.get(emp.shift_id) || ctx.shifts[0];
   const dow = new Date(`${date}T00:00:00`).getDay();
-  const sched = shift?.days.get(dow) || null; // null = libur
+  const holiday = ctx.holidays?.get(date) || null; // libur nasional / cuti bersama / libur perusahaan
+  const sched = holiday ? null : shift?.days.get(dow) || null; // null = libur
   const list = ctx.scans.get(`${emp.pin}|${date}`) || [];
   const times = list.map((x) => x.t);
   const leave = ctx.leaves.get(`${emp.id}|${date}`) || null;
@@ -109,11 +116,11 @@ function evaluate(emp, date, ctx) {
   }
 
   return {
-    employee_id: emp.id, pin: emp.pin, name: emp.name, department: emp.department,
+    employee_id: emp.id, pin: emp.pin, name: emp.name, department: emp.department, branch: emp.branch || '',
     shift: sched ? { name: shift.name, start: sched.start, end: sched.end } : null,
     date, in: first ? first.slice(0, 5) : null, out: out ? out.slice(0, 5) : null,
     scans: times.length, online: list.some((x) => x.source === 'online'), wfh: isWfh,
-    status, late_min: lateMin, early_min: earlyMin, leave,
+    status, late_min: lateMin, early_min: earlyMin, leave, holiday: holiday ? holiday.name : '',
     late_deduction: lateDeduction, day_deduction: dayDeduction, deduct_reason: deductReason,
   };
 }
@@ -128,18 +135,18 @@ function monthly(month, opts) {
   const ctx = loadContext(days[0], days[days.length - 1], opts);
   const now = today();
   return ctx.employees.map((e) => {
-    const r = { employee_id: e.id, pin: e.pin, name: e.name, department: e.department, position: e.position,
-      workdays: 0, hadir: 0, terlambat: 0, late_min: 0, pulang_awal: 0, wfh: 0,
+    const r = { employee_id: e.id, pin: e.pin, name: e.name, department: e.department, position: e.position, branch: e.branch || '',
+      workdays: 0, hadir: 0, hadir_kerja: 0, terlambat: 0, late_min: 0, pulang_awal: 0, wfh: 0,
       izin: 0, sakit: 0, cuti: 0, dinas: 0, alpa: 0, nodoc: 0,
       late_deduction: 0, absent_deduction: 0, nodoc_deduction: 0, days: [] };
     for (const d of days) {
       const ev = evaluate(e, d, ctx);
-      r.days.push({ date: d, status: ev.status, in: ev.in, out: ev.out, late_min: ev.late_min,
+      r.days.push({ date: d, status: ev.status, in: ev.in, out: ev.out, late_min: ev.late_min, holiday: ev.holiday,
         late_deduction: ev.late_deduction, day_deduction: ev.day_deduction, deduct_reason: ev.deduct_reason,
         wfh: ev.wfh, online: ev.online, shift: ev.shift, leave: ev.leave ? { type: ev.leave.type, has_document: ev.leave.has_document } : null });
       if (d > now) continue;
       if (ev.shift) r.workdays++;
-      if (ev.status === 'hadir' || ev.status === 'terlambat') { r.hadir++; if (ev.wfh) r.wfh++; }
+      if (ev.status === 'hadir' || ev.status === 'terlambat') { r.hadir++; if (ev.shift) r.hadir_kerja++; if (ev.wfh) r.wfh++; }
       if (ev.status === 'terlambat') { r.terlambat++; r.late_min += ev.late_min; r.late_deduction += ev.late_deduction; }
       if (ev.early_min > 0) r.pulang_awal++;
       if (['izin', 'sakit', 'cuti', 'dinas', 'alpa'].includes(ev.status)) r[ev.status]++;

@@ -2,13 +2,14 @@
 (() => {
   'use strict';
   const { $, $$, esc, pad, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime,
-    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR } = App;
+    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR, loadBranches, branchQ, branchName, branchPicker, bindBranch } = App;
 
   // =====================================================================
   // Ringkasan
   // =====================================================================
   route('', async (el) => {
-    const d = await api('/dashboard');
+    await loadBranches();
+    const d = await api(`/dashboard${branchQ('?')}`);
     const devL = deviceLabel(d.device);
     const pct = (n) => (d.total ? Math.round((n / d.total) * 100) : 0);
     const h = new Date().getHours();
@@ -53,9 +54,9 @@
         <div>
           <h1>${greet}, ${esc(App.state.me.user.name)}</h1>
           <p class="sub">
-            <span>${esc(longDate(d.date))}${sh ? ` · jam kerja ${sh.start}–${sh.end}` : ' · hari libur'}</span>
+            <span>${esc(longDate(d.date))}${sh ? ` · jam kerja ${sh.start}–${sh.end}` : d.holiday ? ` · libur: ${esc(d.holiday)}` : ' · hari libur'}</span>
             <span class="device-pill"><span class="dot ${devL.cls}"></span>${esc(devL.text)}</span>
-            <button class="btn btn-sm" id="sync">${ICON.sync}Tarik data mesin</button>
+            <button class="btn btn-sm" id="sync">${ICON.sync}Tarik data mesin</button>${branchPicker()}
           </p>
           <div class="dist">
             ${dist.map(([label, n, cls]) => `<div class="dist-item" style="flex:${Math.max(pct(n), 10)} 1 0"><span>${label}</span><div class="dist-pill ${cls}" title="${n} orang">${pct(n)}%</div></div>`).join('')}
@@ -72,7 +73,7 @@
         <section class="card star-card a-star">
           ${d.star ? `<span class="tag">Paling disiplin · ${esc(monthName(d.date.slice(0, 7)).split(' ')[0])}</span>
             <div class="monogram">${esc(initials(d.star.name))}</div>
-            <div class="star-foot"><div><b>${esc(d.star.name)}</b><span>${esc(d.star.department || 'Karyawan')}</span></div><span class="glass-pill">${d.star.rate}% tepat</span></div>`
+            <div class="star-foot"><div><b>${esc(d.star.name)}</b><span>${esc([d.star.department || 'Karyawan', d.star.branch].filter(Boolean).join(' · '))}</span></div><span class="glass-pill">${d.star.rate}% tepat</span></div>`
           : '<div class="star-foot"><div><b>Belum ada data</b><span>Rekap muncul setelah ada scan</span></div></div>'}
         </section>
 
@@ -112,10 +113,14 @@
         </section>
 
         <section class="card acc a-acc">
-          <details open><summary>Mesin absensi ${ICON.chev}</summary>
-            <div class="acc-body"><div class="device-row"><span class="device-thumb"></span>
-              <div style="flex:1;min-width:0"><b>BioFinger AF-201</b><span>${d.device.mode === 'tcp' ? `TCP/IP · ${esc(d.device.ip)}` : d.device.mode === 'adms' ? 'Push (ADMS)' : 'Mode demo'}</span></div>
-              <a class="round-link" href="#/mesin" title="Detail mesin">${ICON.arrow}</a></div></div>
+          <details open><summary>Mesin absensi ${(d.device.devices || []).length > 1 ? `<span class="muted" style="margin-left:6px;margin-right:auto">${d.device.devices.length}</span>` : ''}${ICON.chev}</summary>
+            <div class="acc-body">${d.device.mode === 'demo' ? `<div class="device-row"><span class="device-thumb"></span>
+                <div style="flex:1;min-width:0"><b>Mode demo</b><span>Tanpa mesin</span></div><a class="round-link" href="#/mesin" title="Detail mesin">${ICON.arrow}</a></div>`
+              : (d.device.devices || []).map((m) => { const off = (d.device.offline || []).includes(m.name); return `<div class="device-row"><span class="device-thumb"></span>
+                <div style="flex:1;min-width:0"><b>${esc(m.name)}</b><span>${esc([m.branch, m.mode === 'tcp' ? `TCP/IP · ${m.ip}` : 'Push (ADMS)'].filter(Boolean).join(' · '))}</span></div>
+                <span class="dot ${off ? 'err' : 'ok'}" title="${off ? 'Tidak terhubung' : 'Aktif'}"></span>
+                <a class="round-link" href="#/mesin" title="Detail mesin">${ICON.arrow}</a></div>`; }).join('')}
+              ${d.device.pending?.length ? `<a class="small" href="#/mesin">${d.device.pending.length} mesin baru menunggu persetujuan</a>` : ''}</div>
           </details>
           <details ${d.missing.length ? 'open' : ''}><summary>Belum absen <span class="muted" style="margin-left:6px;margin-right:auto">${d.belum}</span>${ICON.chev}</summary>
             <div class="acc-body">${d.missing.length ? d.missing.slice(0, 5).map((r) => `
@@ -154,6 +159,7 @@
       </div>`;
 
     $('#sync', el).onclick = (e) => syncButton(e.currentTarget, render);
+    bindBranch(el);
     $$('[data-leave]', el).forEach((b) => b.onclick = () => leaveDialog(+b.dataset.leave, b.dataset.name, d.date).then((ok) => ok && render()));
     timers.push(setInterval(() => {
       const s = ringState(); const arc = $('#ring-arc'); if (!arc) return;
@@ -195,15 +201,16 @@
     const status = params.get('status') || 'semua';
     const q = params.get('q') || '';
     const setP = (o) => go('kehadiran', Object.fromEntries(Object.entries({ date, tab, status, q, ...o }).filter(([, v]) => v && v !== 'semua')));
+    await loadBranches();
 
     el.innerHTML = `
       <div class="page-head">
-        <div><h1>Kehadiran</h1><p>${esc(longDate(date))}</p></div>
+        <div><h1>Kehadiran</h1><p>${esc(longDate(date))}${branchName() ? ` · ${esc(branchName())}` : ''}</p></div>
         <div class="actions">
           <button class="btn" id="prev" aria-label="Hari sebelumnya">${ICON.left}</button>
           <input type="date" id="date" value="${date}" max="${todayStr()}">
           <button class="btn" id="next" aria-label="Hari berikutnya" ${date >= todayStr() ? 'disabled' : ''}>${ICON.right}</button>
-          ${date !== todayStr() ? '<button class="btn" id="today">Hari ini</button>' : ''}
+          ${date !== todayStr() ? '<button class="btn" id="today">Hari ini</button>' : ''}${branchPicker()}
           <button class="btn btn-primary" id="sync">${ICON.sync}Tarik data</button>
         </div>
       </div>
@@ -213,27 +220,29 @@
     $('#date', el).onchange = (e) => e.target.value && setP({ date: e.target.value });
     if ($('#today', el)) $('#today', el).onclick = () => setP({ date: todayStr() });
     $('#sync', el).onclick = (e) => syncButton(e.currentTarget, render);
+    bindBranch(el);
 
     const box = $('#box', el);
     const tabs = `<div class="seg"><button data-tab="harian" class="${tab === 'harian' ? 'on' : ''}">Rekap harian</button><button data-tab="log" class="${tab === 'log' ? 'on' : ''}">Log scan</button></div>`;
 
     if (tab === 'log') {
-      const { rows } = await api(`/logs?date=${date}`);
+      const { rows } = await api(`/logs?date=${date}${branchQ()}`);
       const SRC = { tcp: 'Mesin (TCP/IP)', adms: 'Mesin (push)', demo: 'Demo', online: 'Online' };
       box.innerHTML = `
         <div class="toolbar">${tabs}<span class="muted small" style="margin-left:auto">${rows.length} scan</span></div>
         ${rows.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Jam</th><th>Karyawan</th><th>ID</th><th>Sumber</th><th>Bukti</th></tr></thead>
+          <thead><tr><th>Jam</th><th>Karyawan</th><th>ID</th><th>Sumber</th><th>Mesin</th><th>Bukti</th></tr></thead>
           <tbody>${rows.map((r, i) => `<tr>
             <td class="time-cell">${esc(r.ts.slice(11))}</td>
             <td>${r.name ? esc(r.name) : '<span class="muted">Belum terdaftar</span>'}</td>
             <td>${esc(r.pin)}</td>
             <td>${r.source === 'online' ? `<span class="badge b-online">${{ wfh: 'Online · WFH', lapangan: 'Online · Lapangan' }[r.mode] || 'Online'}</span>` : `<span class="muted">${SRC[r.source] || esc(r.source)}</span>`}</td>
+            <td class="muted small">${r.device ? esc(r.device + (r.device_branch ? ` · ${r.device_branch}` : '')) : '—'}</td>
             <td>${r.source === 'online' ? `<button class="btn btn-sm" data-proof="${i}">${ICON.camera}Lihat</button>` : ''}</td></tr>`).join('')}
           </tbody></table></div>` : '<div class="empty">Tidak ada scan pada tanggal ini.</div>'}`;
       $$('[data-proof]', box).forEach((b) => b.onclick = () => { const r = rows[+b.dataset.proof]; showSelfie(r.selfie_id, r.name, r.ts, r.lat, r.lng, r.accuracy, r.note); });
     } else {
-      const { rows } = await api(`/attendance?date=${date}`);
+      const { rows } = await api(`/attendance?date=${date}${branchQ()}`);
       const groups = {
         semua: () => true, hadir: (r) => r.status === 'hadir', terlambat: (r) => r.status === 'terlambat',
         wfh: (r) => r.wfh, izin: (r) => ['izin', 'sakit', 'cuti', 'dinas'].includes(r.status), belum: (r) => ['belum', 'alpa'].includes(r.status),
@@ -250,12 +259,12 @@
         ${rows.length === 0 ? '<div class="empty">Belum ada karyawan. <a href="#/karyawan">Tambah karyawan</a>.</div>' : list.length ? `<div class="table-wrap"><table>
           <thead><tr><th>Karyawan</th><th>Jadwal</th><th>Masuk</th><th>Pulang</th><th>Status</th><th>Keterangan</th>${isHR() ? '<th class="num">Potongan</th>' : ''}<th></th></tr></thead>
           <tbody>${list.map((r) => { const cut = r.late_deduction + r.day_deduction; return `<tr>
-            <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc(r.department || '—')} · ID ${esc(r.pin)}</span></div></div></td>
+            <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc([r.department || '—', r.branch].filter(Boolean).join(' · '))} · ID ${esc(r.pin)}</span></div></div></td>
             <td class="muted tabular">${r.shift ? `${esc(r.shift.start)}–${esc(r.shift.end)}` : 'Libur'}</td>
             <td class="time-cell ${r.status === 'terlambat' ? 'late' : ''}">${r.in || '<span class="muted">—</span>'}</td>
             <td class="time-cell">${r.out || '<span class="muted">—</span>'}</td>
             <td>${badge(r.status)}${r.wfh ? ' <span class="badge b-online">WFH</span>' : r.online ? ' <span class="badge b-online">Online</span>' : ''}</td>
-            <td class="muted small">${[r.status === 'terlambat' ? `Telat ${r.late_min} menit` : '', r.early_min ? `Pulang ${r.early_min} mnt lebih awal` : '',
+            <td class="muted small">${[r.holiday ? esc(r.holiday) : '', r.status === 'terlambat' ? `Telat ${r.late_min} menit` : '', r.early_min ? `Pulang ${r.early_min} mnt lebih awal` : '',
               r.leave ? (r.leave.has_document ? 'Ada surat' : 'Tanpa surat') : '', r.leave?.note ? esc(r.leave.note) : '', r.deduct_reason && !r.leave ? r.deduct_reason : ''].filter(Boolean).join(' · ')}</td>
             ${isHR() ? `<td class="num ${cut ? 'neg' : 'muted'}">${cut ? `−${rp(cut)}` : '—'}</td>` : ''}
             <td class="num">${r.leave ? `<button class="btn btn-sm" data-unleave="${r.leave.id}">Hapus ket.</button>` : (!r.in && r.status !== 'libur') ? `<button class="btn btn-sm" data-leave="${r.employee_id}" data-name="${esc(r.name)}">Beri ket.</button>` : ''}</td>
@@ -355,19 +364,20 @@
   route('laporan', async (el, params) => {
     const month = params.get('month') || todayStr().slice(0, 7);
     const view = params.get('view') || 'ringkas';
-    const { rows } = await api(`/report?month=${month}`);
+    await loadBranches();
+    const { rows } = await api(`/report?month=${month}${branchQ()}`);
     const setP = (o) => go('laporan', { month, view, ...o });
     const days = rows[0]?.days || [];
-    const tot = rows.reduce((a, r) => { a.h += r.hadir; a.w += r.workdays; a.t += r.terlambat; a.a += r.alpa; a.c += r.late_deduction + r.absent_deduction + r.nodoc_deduction; return a; }, { h: 0, w: 0, t: 0, a: 0, c: 0 });
+    const tot = rows.reduce((a, r) => { a.h += r.hadir_kerja; a.w += r.workdays; a.t += r.terlambat; a.a += r.alpa; a.c += r.late_deduction + r.absent_deduction + r.nodoc_deduction; return a; }, { h: 0, w: 0, t: 0, a: 0, c: 0 });
 
     el.innerHTML = `
       <div class="page-head">
-        <div><h1>Laporan bulanan</h1><p>${esc(monthName(month))}</p></div>
+        <div><h1>Laporan bulanan</h1><p>${esc(monthName(month))}${branchName() ? ` · ${esc(branchName())}` : ''}</p></div>
         <div class="actions">
           <button class="btn" id="prev">${ICON.left}</button>
           <input type="month" id="month" value="${month}">
           <button class="btn" id="next" ${month >= todayStr().slice(0, 7) ? 'disabled' : ''}>${ICON.right}</button>
-          <a class="btn btn-primary" href="/api/excel/export/rekap?month=${month}">${ICON.down}Unduh Excel</a>
+          ${branchPicker()}<a class="btn btn-primary" href="/api/excel/export/rekap?month=${month}${branchQ()}">${ICON.down}Unduh Excel</a>
         </div>
       </div>
       <section class="stats">
@@ -386,8 +396,8 @@
         ${!rows.length ? '<div class="empty">Belum ada karyawan.</div>' : view === 'ringkas' ? `
         <div class="table-wrap"><table>
           <thead><tr><th>Karyawan</th><th class="num">Hari kerja</th><th class="num">Hadir</th><th class="num">WFH</th><th class="num">Terlambat</th>${isHR() ? '<th class="num">Potongan telat</th>' : ''}<th class="num">Izin</th><th class="num">Sakit</th><th class="num">Cuti</th><th class="num">Alpa</th>${isHR() ? '<th class="num">Potongan absen</th>' : ''}<th style="width:130px">Kehadiran</th></tr></thead>
-          <tbody>${rows.map((r) => { const p = r.workdays ? Math.round((r.hadir / r.workdays) * 100) : 0; return `<tr>
-            <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc(r.department || '—')}</span></div></div></td>
+          <tbody>${rows.map((r) => { const p = r.workdays ? Math.min(100, Math.round((r.hadir_kerja / r.workdays) * 100)) : 0; return `<tr>
+            <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc([r.department || '—', r.branch].filter(Boolean).join(' · '))}</span></div></div></td>
             <td class="num">${r.workdays}</td><td class="num">${r.hadir}</td><td class="num">${r.wfh || '—'}</td>
             <td class="num" style="${r.terlambat ? 'color:var(--late)' : ''}">${r.terlambat}${r.late_min ? ` <span class="muted small">(${r.late_min}m)</span>` : ''}</td>
             ${isHR() ? `<td class="num ${r.late_deduction ? 'neg' : 'muted'}">${r.late_deduction ? rp(r.late_deduction) : '—'}</td>` : ''}
@@ -399,69 +409,205 @@
         <div class="table-wrap"><table class="mgrid">
           <thead><tr><th>Karyawan</th>${days.map((d) => { const w = new Date(`${d.date}T00:00:00`).getDay(); return `<th class="d" style="${w === 0 ? 'color:var(--absent)' : ''}">${+d.date.slice(8)}</th>`; }).join('')}</tr></thead>
           <tbody>${rows.map((r) => `<tr><td><b style="font-weight:500">${esc(r.name)}</b></td>${r.days.map((d) => `
-            <td class="d"><div class="cell c-${d.status}${d.wfh ? ' wfh' : ''}" title="${esc(shortDate(d.date))} · ${esc(STATUS[d.status])}${d.wfh ? ' · WFH' : ''}${d.in ? ` · ${d.in}${d.out ? `–${d.out}` : ''}` : ''}">${{ izin: 'I', sakit: 'S', cuti: 'C', dinas: 'D', alpa: 'A' }[d.status] || (d.wfh && d.in ? 'W' : '')}</div></td>`).join('')}</tr>`).join('')}
+            <td class="d"><div class="cell c-${d.status}${d.wfh ? ' wfh' : ''}" title="${esc(shortDate(d.date))} · ${esc(STATUS[d.status])}${d.holiday ? ` (${esc(d.holiday)})` : ''}${d.wfh ? ' · WFH' : ''}${d.in ? ` · ${d.in}${d.out ? `–${d.out}` : ''}` : ''}">${{ izin: 'I', sakit: 'S', cuti: 'C', dinas: 'D', alpa: 'A' }[d.status] || (d.wfh && d.in ? 'W' : '')}</div></td>`).join('')}</tr>`).join('')}
           </tbody></table></div>`}
       </section>`;
+    bindBranch(el);
     $('#prev', el).onclick = () => setP({ month: shiftMonth(month, -1) });
     $('#next', el).onclick = () => setP({ month: shiftMonth(month, 1) });
     $('#month', el).onchange = (e) => e.target.value && setP({ month: e.target.value });
     $$('[data-view]', el).forEach((b) => b.onclick = () => setP({ view: b.dataset.view }));
   });
 
+
   // =====================================================================
-  // Mesin
+  // Mesin & cabang
   // =====================================================================
+  const MODE_LABEL = { tcp: 'TCP/IP (server menarik data)', adms: 'Push / ADMS (mesin mengirim)' };
+  function deviceState(m) {
+    if (m.mode === 'adms') {
+      if (!m.last_seen) return { cls: 'warn', text: 'Belum pernah mengirim data' };
+      const age = (Date.now() - new Date(m.last_seen.replace(' ', 'T')).getTime()) / 60000;
+      return age <= 30 ? { cls: 'ok', text: `Online · ${relTime(m.last_seen)}` } : { cls: 'err', text: `Terakhir terhubung ${relTime(m.last_seen)}` };
+    }
+    if (!m.lastSync) return { cls: '', text: 'Belum pernah ditarik' };
+    return m.lastSync.ok ? { cls: 'ok', text: `Sinkron ${relTime(m.lastSync.at)}` } : { cls: 'err', text: 'Tidak terhubung' };
+  }
+
+  function deviceDialog(m, branches) {
+    const v = m || { mode: 'tcp', port: 4370 };
+    return modal({
+      title: m?.id && m.approved ? `Ubah ${m.name}` : m?.id ? 'Setujui mesin baru' : 'Tambah mesin',
+      desc: m?.id && !m.approved ? `SN ${m.serial} mencoba mengirim data${m.last_ip ? ` dari ${m.last_ip}` : ''}. Beri nama dan cabangnya.` : '',
+      submit: m?.id && !m.approved ? 'Setujui' : 'Simpan',
+      body: `
+        <label class="field"><span>Nama mesin</span><input name="name" required maxlength="60" value="${esc(m?.approved === false ? '' : v.name || '')}" placeholder="mis. AF-201 Cabang Surabaya"></label>
+        <label class="field"><span>Cabang</span><select name="branch_id"><option value="">— Tanpa cabang —</option>
+          ${branches.map((b) => `<option value="${b.id}" ${b.id === v.branch_id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+          ${branches.length ? '' : '<span class="hint">Belum ada cabang. Tambahkan dulu di kartu Cabang.</span>'}</label>
+        <div class="field"><span>Cara terhubung</span><div class="radio-cards">
+          <label class="radio-card"><input type="radio" name="mode" value="tcp" ${v.mode === 'tcp' ? 'checked' : ''}><div><b>TCP/IP</b><span>Mesin satu jaringan (LAN) dengan server.</span></div></label>
+          <label class="radio-card"><input type="radio" name="mode" value="adms" ${v.mode === 'adms' ? 'checked' : ''}><div><b>Push / ADMS</b><span>Mesin di cabang lain mengirim lewat internet.</span></div></label>
+        </div></div>
+        <div class="form-grid" data-for="tcp">
+          <label class="field"><span>Alamat IP mesin</span><input name="ip" value="${esc(v.ip || '')}" placeholder="192.168.1.124" inputmode="decimal"></label>
+          <label class="field"><span>Port</span><input name="port" value="${esc(v.port || 4370)}" inputmode="numeric"></label>
+        </div>
+        <label class="field"><span>Nomor seri (SN) <span class="hint" data-sn-hint></span></span><input name="serial" value="${esc(v.serial || '')}" maxlength="32" placeholder="Lihat label SN di belakang mesin" style="text-transform:uppercase"></label>`,
+      onSubmit: async (val, form) => {
+        const body = { ...val, approved: true };
+        if (m?.id) await api(`/devices/${m.id}`, { method: 'PUT', body });
+        else await api('/devices', { method: 'POST', body });
+        toast(m?.id && !m.approved ? 'Mesin disetujui. Data akan masuk saat mesin mengirim berikutnya.' : 'Mesin disimpan.');
+        return true;
+      },
+    }).then((ok) => { if (ok) { refreshPill(); render(); } });
+  }
+  // Sinkronkan tampilan field sesuai mode (dipanggil setelah modal tampil)
+  function bindDeviceForm() {
+    const form = $('#modal-body');
+    const sync = () => {
+      const mode = form.querySelector('input[name=mode]:checked')?.value || 'tcp';
+      form.querySelectorAll('[data-for]').forEach((x) => x.hidden = x.dataset.for !== mode);
+      form.querySelector('[data-sn-hint]').textContent = mode === 'adms' ? '(wajib)' : '(opsional)';
+    };
+    form.querySelectorAll('input[name=mode]').forEach((r) => r.onchange = sync); sync();
+  }
+
+  function branchDialog(b) {
+    return modal({
+      title: b ? `Ubah ${b.name}` : 'Tambah cabang',
+      body: `<label class="field"><span>Nama cabang</span><input name="name" required maxlength="60" value="${esc(b?.name || '')}" placeholder="mis. Cabang Surabaya"></label>
+        <label class="field"><span>Alamat <span class="hint">(opsional)</span></span><input name="address" maxlength="200" value="${esc(b?.address || '')}"></label>`,
+      onSubmit: async (v) => {
+        if (b) await api(`/branches/${b.id}`, { method: 'PUT', body: v }); else await api('/branches', { method: 'POST', body: v });
+        toast('Cabang disimpan.'); return true;
+      },
+    }).then((ok) => { if (ok) { App.loadBranches(true); render(); } });
+  }
+
   route('mesin', async (el) => {
-    const [st, s, { rows: hist }] = await Promise.all([api('/device/status'), api('/settings'), api('/device/history')]);
-    const l = deviceLabel(st);
-    const host = location.hostname === 'localhost' ? '<IP komputer ini>' : location.hostname;
+    const [st, br, { rows: hist }] = await Promise.all([api('/device/status'), api('/branches'), api('/device/history')]);
+    const demo = st.mode === 'demo';
+    const devs = st.devices || [];
+    const hasTcp = devs.some((m) => m.mode === 'tcp');
+    const host = location.hostname === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? 'domain publik server ini (mis. absen.namaperusahaan.com)' : location.hostname;
     el.innerHTML = `
       <div class="page-head">
-        <div><h1>Mesin absensi</h1><p>BioFinger AF-201 · wajah &amp; sidik jari</p></div>
-        <div class="actions"><button class="btn" id="test">${ICON.plug}Tes koneksi</button>
-          ${s.device_mode !== 'adms' ? `<button class="btn btn-primary" id="sync">${ICON.sync}Tarik data sekarang</button>` : ''}</div>
-      </div>
-      <div class="grid-2 grid-even">
-        <div class="stack">
-          <section class="card"><div class="card-head"><h2>Status</h2><a class="small" href="#/pengaturan">Ubah koneksi</a></div>
-            <div class="card-body">
-              <div class="device-pill" style="font-size:14px;margin-bottom:14px"><span class="dot ${l.cls}"></span><span>${esc(l.text)}</span></div>
-              <dl class="kv">
-                <dt>Mode</dt><dd>${{ tcp: 'TCP/IP (server menarik data)', adms: 'Push / ADMS (mesin mengirim)', demo: 'Demo (tanpa mesin)' }[s.device_mode]}</dd>
-                ${s.device_mode === 'tcp' ? `<dt>Alamat mesin</dt><dd class="tabular">${esc(s.device_ip)} : ${esc(s.device_port)}</dd>` : ''}
-                ${s.device_mode === 'adms' ? `<dt>Alamat server</dt><dd class="tabular">${esc(host)} : ${esc(location.port || '80')}</dd><dt>Nomor seri</dt><dd>${esc(s.adms_serial || 'Semua mesin diterima')}</dd>` : ''}
-                ${st.info ? `<dt>Pengguna di mesin</dt><dd>${st.info.userCounts}</dd><dt>Log di mesin</dt><dd>${st.info.logCounts} / ${st.info.logCapacity}</dd>` : ''}
-                <dt>Sinkron terakhir</dt><dd>${st.lastSync ? `${esc(relTime(st.lastSync.at))} — ${esc(st.lastSync.message)}` : '—'}</dd>
-              </dl>
-              <p id="test-result" class="small" style="margin:14px 0 0"></p>
-            </div></section>
-          <section class="card"><div class="card-head"><h2>Riwayat sinkron</h2></div>
-            ${hist.length ? `<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Hasil</th><th class="num">Diterima</th><th class="num">Baru</th><th>Pesan</th></tr></thead>
-              <tbody>${hist.map((x) => `<tr><td class="tabular muted">${esc(x.finished_at || x.started_at)}</td>
-                <td>${x.ok ? '<span class="badge b-hadir">Berhasil</span>' : '<span class="badge b-alpa">Gagal</span>'}</td>
-                <td class="num">${x.fetched}</td><td class="num">${x.inserted}</td><td class="small muted" style="white-space:normal;min-width:180px">${esc(x.message)}</td></tr>`).join('')}</tbody></table></div>`
-            : '<div class="empty">Belum ada riwayat.</div>'}</section>
+        <div><h1>Mesin & cabang</h1><p>${devs.length} mesin · ${br.rows.length} cabang${demo ? ' · mode demo aktif' : ''}</p></div>
+        <div class="actions">
+          ${devs.length ? `<button class="btn" id="test-all">${ICON.plug}Tes semua</button>` : ''}
+          ${hasTcp || demo ? `<button class="btn" id="sync-all">${ICON.sync}Tarik semua</button>` : ''}
+          <button class="btn btn-primary" id="add-dev">${ICON.plus}Tambah mesin</button>
         </div>
+      </div>
+      ${demo ? '<div class="notice-inline">Mode demo aktif: mesin tidak dihubungi. Matikan di <a href="#/pengaturan">Pengaturan</a> → Perusahaan & mesin.</div>' : ''}
+      ${st.pending.length ? `<section class="card section-gap pending-card"><div class="card-head"><h2>Mesin baru menunggu persetujuan</h2></div>
+        <div class="card-body stack" style="gap:10px">
+          <p class="small muted" style="margin:0">Mesin ini sudah diarahkan ke server, tetapi datanya ditolak sampai Anda setujui. Setelah disetujui, mesin mengirim ulang semua scan yang tersimpan.</p>
+          ${st.pending.map((m) => `<div class="device-row"><span class="device-thumb"></span>
+            <div style="flex:1;min-width:0"><b>SN ${esc(m.serial)}</b><span>${m.last_ip ? `dari ${esc(m.last_ip)} · ` : ''}terakhir ${esc(relTime(m.last_seen))}</span></div>
+            <button class="btn btn-sm btn-primary" data-approve="${m.id}">Setujui</button><button class="btn btn-sm btn-danger" data-del="${m.id}">Tolak</button></div>`).join('')}
+        </div></section>` : ''}
+      <div class="dev-grid section-gap">
+        ${devs.length ? devs.map((m) => { const s = deviceState(m); return `
+          <section class="card dev-card">
+            <div class="dev-top"><span class="device-thumb"></span>
+              <div style="flex:1;min-width:0"><h3>${esc(m.name)}</h3><span class="muted small">${esc(m.branch || 'Tanpa cabang')}</span></div>
+              <span class="device-pill"><span class="dot ${s.cls}"></span>${esc(s.text)}</span></div>
+            <dl class="kv">
+              <dt>Cara terhubung</dt><dd>${MODE_LABEL[m.mode]}</dd>
+              ${m.mode === 'tcp' ? `<dt>Alamat</dt><dd class="tabular">${esc(m.ip)} : ${esc(m.port)}</dd>` : ''}
+              <dt>Nomor seri</dt><dd class="tabular">${esc(m.serial || '—')}</dd>
+              ${m.info ? `<dt>Di mesin</dt><dd>${m.info.userCounts} pengguna · ${m.info.logCounts} log</dd>` : ''}
+              <dt>Scan tersimpan</dt><dd>${m.logCount.toLocaleString('id-ID')}${m.lastScan ? ` <span class="muted small">· terakhir ${esc(m.lastScan.slice(0, 16))}</span>` : ''}</dd>
+              ${m.mode === 'tcp' && m.lastSync ? `<dt>Tarik terakhir</dt><dd class="small">${esc(m.lastSync.message)}</dd>` : ''}
+            </dl>
+            <p class="small dev-msg" data-msg="${m.id}"></p>
+            <div class="actions">
+              <button class="btn btn-sm" data-test="${m.id}">${ICON.plug}Tes</button>
+              ${m.mode === 'tcp' ? `<button class="btn btn-sm" data-sync="${m.id}">${ICON.sync}Tarik data</button>` : ''}
+              <button class="btn btn-sm" data-edit="${m.id}" style="margin-left:auto">Ubah</button>
+              <button class="btn btn-sm btn-danger" data-del="${m.id}">Hapus</button>
+            </div>
+          </section>`; }).join('') : '<section class="card empty">Belum ada mesin. Klik <b>Tambah mesin</b>.</section>'}
+      </div>
+
+      <div class="grid-2 grid-even section-gap">
+        <section class="card"><div class="card-head"><h2>Cabang</h2><button class="btn btn-sm" id="add-branch">${ICON.plus}Tambah cabang</button></div>
+          ${br.rows.length ? `<div class="table-wrap"><table><thead><tr><th>Cabang</th><th class="num">Karyawan</th><th class="num">Mesin</th><th></th></tr></thead>
+            <tbody>${br.rows.map((b) => `<tr><td><b style="font-weight:500">${esc(b.name)}</b>${b.address ? `<div class="small muted">${esc(b.address)}</div>` : ''}</td>
+              <td class="num">${b.employees}</td><td class="num">${b.devices}</td>
+              <td class="num"><button class="btn btn-sm" data-ebranch="${b.id}">Ubah</button> <button class="btn btn-sm btn-danger" data-dbranch="${b.id}">Hapus</button></td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="empty">Belum ada cabang.</div>'}
+          <div class="card-body" style="border-top:1px solid var(--line)">
+            <p class="small muted" style="margin:0 0 10px">${br.unassigned ? `<b>${br.unassigned} karyawan</b> belum punya cabang.` : 'Semua karyawan aktif sudah punya cabang.'} Cabang karyawan dipakai untuk filter di Ringkasan, Kehadiran, dan Laporan. Scan dari mesin mana pun tetap dihitung.</p>
+            ${br.unassigned ? '<button class="btn btn-sm" id="auto-branch">Isi otomatis dari mesin tempat scan</button>' : ''}
+          </div></section>
+
         <section class="card"><div class="card-head"><h2>Cara menghubungkan</h2></div>
           <div class="card-body" style="display:flex;flex-direction:column;gap:18px">
-            <div><h3 class="h3">Mode TCP/IP (disarankan)</h3><ol class="steps">
-              <li>Sambungkan AF-201 ke router/switch yang sama dengan komputer server memakai kabel LAN.</li>
-              <li>Di mesin: tekan <b>M/OK</b> → <b>Komunikasi</b> → <b>Ethernet</b>. Isi <b>Alamat IP</b> tetap, mis. <code>192.168.1.201</code>.</li>
-              <li>Pastikan <b>Port</b> = <code>4370</code> dan <b>Comm Key</b> = <code>0</code>.</li>
-              <li>Isi IP yang sama di <a href="#/pengaturan">Pengaturan</a>, lalu klik <b>Tes koneksi</b>.</li>
-              <li>Tutup software absensi bawaan saat aplikasi ini menarik data.</li></ol></div>
-            <div><h3 class="h3">Mode Push / ADMS (real-time)</h3><ol class="steps">
-              <li>Di mesin: <b>Komunikasi</b> → <b>Cloud Server</b> / <b>ADMS</b>.</li>
-              <li>Alamat server: <code>${esc(host)}</code>, port: <code>${esc(location.port || '80')}</code>.</li>
-              <li>Isi nomor seri mesin (label <b>SN</b> di belakang mesin) di Pengaturan agar hanya mesin ini yang diterima.</li></ol></div>
+            <div><h3 class="h3">Mesin satu jaringan dengan server: TCP/IP</h3><ol class="steps">
+              <li>Di mesin: <b>M/OK</b> → <b>Komunikasi</b> → <b>Ethernet</b>, catat <b>Alamat IP</b> (sebaiknya IP tetap).</li>
+              <li><b>Port</b> = <code>4370</code>, <b>Comm Key</b> = <code>0</code>.</li>
+              <li>Klik <b>Tambah mesin</b>, pilih <b>TCP/IP</b>, isi IP-nya, lalu <b>Tes</b>.</li></ol></div>
+            <div><h3 class="h3">Mesin di cabang lain: Push / ADMS</h3><ol class="steps">
+              <li>Di mesin cabang: <b>Komunikasi</b> → <b>Pengaturan Server cloud</b>. Mode server <b>ADMS</b>.</li>
+              <li>Alamat server: <code>${esc(host)}</code>${location.protocol === 'https:' || !/^\d/.test(location.hostname) ? ', port <code>443</code>, <b>HTTPS</b> aktif' : ''}.</li>
+              <li>Mesin akan muncul di atas sebagai <b>menunggu persetujuan</b>. Klik <b>Setujui</b> dan pilih cabangnya.</li>
+              <li>Catatan: satu mesin hanya bisa mengirim ke satu server cloud, jadi mesin itu berhenti mengirim ke BioCloud.</li></ol></div>
           </div></section>
-      </div>`;
-    $('#test', el).onclick = (e) => busy(e.currentTarget, async () => {
-      const out = $('#test-result', el);
-      try { const r = await api('/device/test', { method: 'POST' }); out.style.color = r.ok ? 'var(--ok)' : 'var(--late)'; out.textContent = r.message; }
+      </div>
+
+      <section class="card section-gap"><div class="card-head"><h2>Riwayat sinkron</h2></div>
+        ${hist.length ? `<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Mesin</th><th>Hasil</th><th class="num">Diterima</th><th class="num">Baru</th><th>Pesan</th></tr></thead>
+          <tbody>${hist.map((x) => `<tr><td class="tabular muted">${esc(x.finished_at || x.started_at)}</td><td>${esc(x.device || '—')}</td>
+            <td>${x.ok ? '<span class="badge b-hadir">Berhasil</span>' : '<span class="badge b-alpa">Gagal</span>'}</td>
+            <td class="num">${x.fetched}</td><td class="num">${x.inserted}</td><td class="small muted" style="white-space:normal;min-width:180px">${esc(x.message)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="empty">Belum ada riwayat.</div>'}</section>`;
+
+    const all = [...devs, ...st.pending];
+    const byId = (id) => all.find((m) => m.id === +id);
+    const openDev = (m) => { const p = deviceDialog(m, br.rows); bindDeviceForm(); return p; };
+    $('#add-dev', el).onclick = () => openDev(null);
+    $$('[data-edit]', el).forEach((b) => b.onclick = () => openDev(byId(b.dataset.edit)));
+    $$('[data-approve]', el).forEach((b) => b.onclick = () => openDev(byId(b.dataset.approve)));
+    $$('[data-del]', el).forEach((b) => b.onclick = async () => {
+      const m = byId(b.dataset.del);
+      const ok = await App.confirmBox(m.approved ? `Hapus ${m.name}?` : `Tolak mesin SN ${m.serial}?`,
+        m.approved ? 'Scan yang sudah tersimpan tidak ikut terhapus. Mesin push yang masih mengirim akan muncul lagi sebagai mesin baru.' : 'Mesin ini akan muncul lagi bila terus mengirim data.', m.approved ? 'Hapus' : 'Tolak');
+      if (!ok) return;
+      await api(`/devices/${m.id}`, { method: 'DELETE' }); toast('Mesin dihapus.'); refreshPill(); render();
+    });
+    $$('[data-test]', el).forEach((b) => b.onclick = (e) => busy(e.currentTarget, async () => {
+      const out = $(`[data-msg="${b.dataset.test}"]`, el);
+      try { const r = await api('/device/test', { method: 'POST', body: { device_id: +b.dataset.test } }); out.style.color = r.ok ? 'var(--ok)' : 'var(--late)'; out.textContent = r.message; }
       catch (err) { out.style.color = 'var(--absent)'; out.textContent = err.message; }
       refreshPill();
+    }));
+    $$('[data-sync]', el).forEach((b) => b.onclick = (e) => busy(e.currentTarget, async () => {
+      try { const r = await api('/device/sync', { method: 'POST', body: { device_id: +b.dataset.sync } }); toast(r.message, !r.ok); }
+      catch (err) { toast(err.message, true); }
+      refreshPill(); render();
+    }));
+    if ($('#test-all', el)) $('#test-all', el).onclick = (e) => busy(e.currentTarget, async () => {
+      const r = await api('/device/test', { method: 'POST' });
+      for (const x of r.results || []) { const out = $(`[data-msg="${x.id}"]`, el); if (out) { out.style.color = x.ok ? 'var(--ok)' : 'var(--late)'; out.textContent = x.message; } }
+      if (!r.results) toast(r.message, !r.ok);
+      refreshPill();
     });
-    if ($('#sync', el)) $('#sync', el).onclick = (e) => syncButton(e.currentTarget, render);
+    if ($('#sync-all', el)) $('#sync-all', el).onclick = (e) => syncButton(e.currentTarget, render);
+    $('#add-branch', el).onclick = () => branchDialog(null);
+    $$('[data-ebranch]', el).forEach((b) => b.onclick = () => branchDialog(br.rows.find((x) => x.id === +b.dataset.ebranch)));
+    $$('[data-dbranch]', el).forEach((b) => b.onclick = async () => {
+      const x = br.rows.find((r) => r.id === +b.dataset.dbranch);
+      if (!await App.confirmBox(`Hapus cabang ${x.name}?`, `${x.employees} karyawan dan ${x.devices} mesin di cabang ini menjadi "tanpa cabang". Data absensi tidak terhapus.`)) return;
+      await api(`/branches/${x.id}`, { method: 'DELETE' }); toast('Cabang dihapus.'); App.loadBranches(true); render();
+    });
+    if ($('#auto-branch', el)) $('#auto-branch', el).onclick = (e) => busy(e.currentTarget, async () => {
+      const r = await api('/branches/auto-assign', { method: 'POST' });
+      toast(r.assigned ? `${r.assigned} karyawan diberi cabang.` : 'Tidak ada yang bisa diisi: karyawan tersebut belum pernah scan di mesin yang punya cabang.');
+      App.loadBranches(true); render();
+    });
   });
 })();
