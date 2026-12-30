@@ -1,0 +1,21 @@
+# Dependensi
+node_modules/
+
+# Data aplikasi: database (berisi hash kata sandi, sesi, data karyawan & gaji)
+# dan unggahan (foto KTP, swafoto, surat dokter). JANGAN di-commit.
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Rahasia & lingkungan lokal
+.env
+.env.*
+
+# Sistem / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+npm-debug.log*

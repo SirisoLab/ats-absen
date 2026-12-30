@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Absensi</title>
+  <meta name="theme-color" content="#1d3d78">
+  <meta name="description" content="Absensi karyawan, pengajuan izin/WFH, dan slip gaji.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Absensi">
+  <link rel="preload" href="/fonts/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <!-- Login -->
+  <div id="login" class="login" hidden>
+    <form class="login-card" id="login-form">
+      <div class="logo-pill"><span class="brand-mark"></span><span id="login-company">Absensi</span></div>
+      <div>
+        <h1>Selamat datang</h1>
+        <p class="muted">Masuk untuk absen, mengajukan izin, atau mengelola kehadiran.</p>
+      </div>
+      <label class="field">
+        <span>ID karyawan / NIK / email</span>
+        <input name="username" autocomplete="username" required autofocus autocapitalize="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Kata sandi</span>
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <p class="form-error" id="login-error"></p>
+      <button class="btn btn-primary btn-block" type="submit">Masuk</button>
+      <p class="muted small">Admin HRD masuk dengan ID <code>admin</code>. Lupa kata sandi? Hubungi HRD.</p>
+      <button type="button" class="btn btn-block install-btn" hidden>Pasang aplikasi di HP</button>
+    </form>
+  </div>
+
+  <!-- Aplikasi -->
+  <div id="app" class="frame-wrap" hidden>
+    <div class="frame">
+      <header class="topbar">
+        <a class="logo-pill" href="#/"><span class="brand-mark"></span><span id="company">Absensi</span></a>
+        <nav class="nav" id="nav"></nav>
+        <div class="top-right" id="top-right"></div>
+      </header>
+
+      <main class="main">
+        <div class="notice" id="pw-notice" hidden>
+          Anda masih memakai kata sandi awal. <a href="#/pengaturan">Ganti sekarang</a>
+        </div>
+        <div id="view"></div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="modal"><form method="dialog" id="modal-body"></form></dialog>
+  <div class="toasts" id="toasts"></div>
+
+  <script src="/js/core.js"></script>
+  <script src="/js/admin.js"></script>
+  <script src="/js/hr.js"></script>
+  <script src="/js/self.js"></script>
+</body>
+</html>
