@@ -26,6 +26,7 @@ function compute(month, { employeeIds = null } = {}) {
       a.late_deduction ? { label: `Terlambat (${a.terlambat}×, ${a.late_min} menit)`, amount: a.late_deduction, auto: true } : null,
       a.absent_deduction ? { label: `Tidak masuk tanpa keterangan (${a.alpa} hari)`, amount: a.absent_deduction, auto: true } : null,
       a.nodoc_deduction ? { label: `Izin/sakit tanpa surat (${a.nodoc} hari)`, amount: a.nodoc_deduction, auto: true } : null,
+      a.half_deduction ? { label: `Izin setengah hari (${a.setengah} kali)`, amount: a.half_deduction, auto: true } : null,
       ...adj.filter((x) => SUB_KINDS.includes(x.kind)).map((x) => ({ id: x.id, kind: x.kind, label: x.label || cap(x.kind), amount: x.amount })),
     ].filter(Boolean);
     const gross = earnings.reduce((n, x) => n + x.amount, 0);
@@ -36,12 +37,13 @@ function compute(month, { employeeIds = null } = {}) {
       employee_id: a.employee_id, pin: a.pin, name: a.name, department: a.department, position: s.position || '',
       nik: s.nik || '', bank: [s.bank_name, s.bank_account, s.bank_holder].filter(Boolean).join(' · '),
       basic: s.salary_basic || 0, allowances, bonus,
-      late_deduction: a.late_deduction, absent_deduction: a.absent_deduction + a.nodoc_deduction,
-      other_deduction: cut - a.late_deduction - a.absent_deduction - a.nodoc_deduction,
+      late_deduction: a.late_deduction, absent_deduction: a.absent_deduction + a.nodoc_deduction + a.half_deduction,
+      other_deduction: cut - a.late_deduction - a.absent_deduction - a.nodoc_deduction - a.half_deduction,
       gross, deductions_total: cut, net: gross - cut,
       earnings, deductions,
       attendance: { workdays: a.workdays, hadir: a.hadir, terlambat: a.terlambat, late_min: a.late_min,
-        alpa: a.alpa, izin: a.izin, sakit: a.sakit, cuti: a.cuti, dinas: a.dinas, wfh: a.wfh, nodoc: a.nodoc },
+        alpa: a.alpa, izin: a.izin, sakit: a.sakit, cuti: a.cuti, dinas: a.dinas, wfh: a.wfh, nodoc: a.nodoc,
+        izin_telat: a.izin_telat, setengah: a.setengah },
     };
   });
 }

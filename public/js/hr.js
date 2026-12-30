@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const { $, $$, esc, todayStr, longDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
-    REQ_TYPES, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, isHR, refreshMe,
+    REQ_TYPES, permitText, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, isHR, refreshMe,
     loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch } = App;
   const ROLE = { karyawan: 'Karyawan', atasan: 'Atasan', admin: 'Admin HRD', it: 'IT' };
 
@@ -234,7 +234,7 @@
             <div class="req-info">
               <div class="req-title"><b>${esc(r.name)}</b><span class="type-pill t-${r.type}">${REQ_TYPES[r.type]}</span>${tab !== 'pending' ? reqBadge(r.status) : ''}</div>
               <span class="small muted">${esc(r.department || '—')} · diajukan ${esc(relTime(r.created_at))}</span>
-              <div class="req-dates">${r.date_from === r.date_to ? esc(longDate(r.date_from)) : `${esc(medDate(r.date_from))} – ${esc(medDate(r.date_to))} <span class="muted">(${days(r)} hari)</span>`}</div>
+              <div class="req-dates">${r.date_from === r.date_to ? esc(longDate(r.date_from)) : `${esc(medDate(r.date_from))} – ${esc(medDate(r.date_to))} <span class="muted">(${days(r)} hari)</span>`}${permitText(r) ? ` · <b>${esc(permitText(r))}</b>` : ''}</div>
               <p class="req-reason">${esc(r.reason)}</p>
               ${r.attachment_id ? `<a class="btn btn-sm" href="/api/files/${r.attachment_id}" target="_blank">${ICON.doc}Lihat lampiran</a>` : ['sakit', 'izin'].includes(r.type) ? '<span class="small warn-text">Tanpa surat — akan dikenai potongan harian</span>' : ''}
               ${r.decision_note || r.approver_name ? `<p class="small muted" style="margin:8px 0 0">${r.approver_name ? `${esc(REQ_TYPES[r.type])} ${r.status === 'approved' ? 'disetujui' : r.status === 'rejected' ? 'ditolak' : 'dibatalkan'} oleh ${esc(r.approver_name)}` : ''}${r.decision_note ? ` — “${esc(r.decision_note)}”` : ''}</p>` : ''}
@@ -267,7 +267,7 @@
         <div class="slip-head"><div class="slip-brand"><img src="/icons/logo.svg" alt=""><div><b>${esc(company)}</b><span>Slip gaji · ${esc(monthName(month))}</span></div></div><span class="slip-net-label">Gaji bersih<b>${rp(r.net)}</b></span></div>
         <dl class="kv slip-kv"><dt>Nama</dt><dd>${esc(r.name)}</dd><dt>ID / NIK</dt><dd>${esc(r.pin)}${r.nik ? ` / ${esc(r.nik)}` : ''}</dd>
           <dt>Jabatan</dt><dd>${esc(r.position || '—')} · ${esc(r.department || '—')}</dd><dt>Rekening</dt><dd>${esc(r.bank || '—')}</dd>
-          <dt>Kehadiran</dt><dd>${a.hadir}/${a.workdays} hari${a.wfh ? ` (WFH ${a.wfh})` : ''} · telat ${a.terlambat}× · alpa ${a.alpa} · izin ${a.izin} · sakit ${a.sakit} · cuti ${a.cuti}</dd></dl>
+          <dt>Kehadiran</dt><dd>${a.hadir}/${a.workdays} hari${a.wfh ? ` (WFH ${a.wfh})` : ''} · telat ${a.terlambat}× · alpa ${a.alpa} · izin ${a.izin}${a.izin_telat ? ` · izin telat ${a.izin_telat}×` : ''}${a.setengah ? ` · setengah hari ${a.setengah}×` : ''} · sakit ${a.sakit} · cuti ${a.cuti}</dd></dl>
         <div class="slip-cols">
           <table><thead><tr><th>Pendapatan</th><th class="num">Jumlah</th>${App.slipEditable ? '<th class="no-print"></th>' : ''}</tr></thead>
             <tbody>${r.earnings.map((x) => line(x, App.slipEditable)).join('') || '<tr><td class="muted">—</td><td></td></tr>'}</tbody>
@@ -405,6 +405,10 @@
             <label class="field"><span>Izin / sakit tanpa surat dokter atau surat lain <span class="hint">per hari</span></span>
               <div class="money-input"><i>Rp</i><input name="deduct_nodoc_per_day" inputmode="numeric" data-money value="${Number(s.deduct_nodoc_per_day) ? Number(s.deduct_nodoc_per_day).toLocaleString('id-ID') : ''}" placeholder="Belum diisi"></div></label>
             <p class="small muted" style="margin:0">Izin/sakit <b>dengan</b> surat, cuti, dan dinas luar tidak dipotong.</p>
+            <label class="field"><span>Izin setengah hari yang disetujui <span class="hint">per kali</span></span>
+              <div class="money-input"><i>Rp</i><input name="deduct_half_day" inputmode="numeric" data-money value="${Number(s.deduct_half_day) ? Number(s.deduct_half_day).toLocaleString('id-ID') : ''}" placeholder="Tidak dipotong"></div></label>
+            <label class="check-row"><input type="checkbox" name="late_permit_free" ${s.late_permit_free !== '0' ? 'checked' : ''}> Izin telat yang disetujui bebas potongan telat</label>
+            <p class="small muted" style="margin:-4px 0 0">Bebas sampai jam yang diizinkan. Lewat dari jam itu, telatnya dihitung dari jam izin.</p>
             <div><button class="btn btn-primary btn-sm">Simpan potongan</button></div>
           </div>
         </form>
@@ -505,7 +509,8 @@
     $$('[data-money]', el).forEach((i) => i.oninput = () => { const n = i.value.replace(/\D/g, ''); i.value = n ? Number(n).toLocaleString('id-ID') : ''; });
     const saveSettings = async (body, msg) => { try { const r = await api('/settings', { method: 'PUT', body }); $('#company').textContent = r.company_name; toast(msg); } catch (err) { toast(err.message, true); } };
     $('#f-deduct', el).onsubmit = (e) => { e.preventDefault(); const f = e.target;
-      saveSettings({ deduct_absent_per_day: f.deduct_absent_per_day.value.replace(/\D/g, '') || 0, deduct_nodoc_per_day: f.deduct_nodoc_per_day.value.replace(/\D/g, '') || 0 }, 'Potongan tidak masuk disimpan.'); };
+      saveSettings({ deduct_absent_per_day: f.deduct_absent_per_day.value.replace(/\D/g, '') || 0, deduct_nodoc_per_day: f.deduct_nodoc_per_day.value.replace(/\D/g, '') || 0,
+        deduct_half_day: f.deduct_half_day.value.replace(/\D/g, '') || 0, late_permit_free: f.late_permit_free.checked }, 'Potongan tidak masuk disimpan.'); };
     const fb = $('#f-break', el);
     const explain = () => {
       const bs = fb.break_start.value || '12:00', be = fb.break_end.value || '13:00';
@@ -513,7 +518,9 @@
         <li>Scan pertama = <b>masuk</b>.</li>
         <li>Scan lain sebelum ${esc(bs)} = aktivitas biasa, <b>bukan pulang</b>.</li>
         <li>${esc(bs)}–${esc(be)} = <b>istirahat</b>, tidak dicatat pulang.</li>
-        <li>Scan terakhir sejak ${esc(be)} = <b>pulang</b>. Bila sebelum jam pulang jadwal (mis. 17:00, Sabtu 16:00) tercatat <b>pulang awal</b>.</li>`;
+        <li>${esc(be)} sampai sebelum jam pulang = aktivitas biasa, <b>bukan pulang</b>.</li>
+        <li>Scan terakhir sejak jam pulang jadwal (mis. 17:00, Sabtu 16:00) = <b>pulang</b>.</li>
+        <li>Izin setengah hari: masuk siang dihitung dari ${esc(be)}, pulang siang boleh sejak ${esc(bs)}.</li>`;
     };
     fb.oninput = explain; explain();
     fb.onsubmit = (e) => { e.preventDefault(); saveSettings({ break_start: fb.break_start.value, break_end: fb.break_end.value }, 'Jam istirahat disimpan.'); };

@@ -7,6 +7,7 @@ const attendance = require('./attendance');
 const payroll = require('./payroll');
 const { cleanEmployee, guardItEdit } = require('./employees');
 const { bad, dateRange, REQUEST_TYPES } = require('./routes/util');
+const permits = require('./permits');
 const { pad, today, isValidDate, isValidMonth, daysOfMonth, fmtDateTime } = require('./time');
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -710,6 +711,7 @@ const DATASETS = {
       { h: 'Potongan tidak masuk', key: 'day_deduction', type: 'money', private: true, width: 13 },
       { h: 'Alasan potongan', key: 'deduct_reason', private: true, width: 16 },
       { h: 'Catatan keterangan', key: 'note', width: 22 },
+      { h: 'Izin sebagian hari', key: 'permit_text', width: 28 }, { h: 'Scan terakhir sebelum jam pulang', key: 'last_scan', width: 14 },
       { h: 'WFH', key: 'wfh', type: 'bool', width: 7 }, { h: 'Absen online', key: 'online', type: 'bool', width: 9 },
     ],
     export({ from, to, branch }) {
@@ -717,7 +719,8 @@ const DATASETS = {
       for (const d of dateRange(from, to)) {
         for (const r of attendance.daily(d, { branchId: branch })) {
           rows.push({ ...r, sched: r.shift ? `${r.shift.start}–${r.shift.end}` : 'Libur', status: STATUS[r.status] || r.status,
-            note: r.leave?.note || '' });
+            permit_text: r.permit ? `${REQUEST_TYPES[r.permit.type]}: ${permits.describe(r.permit.type, r.permit.detail)}` : '',
+            note: r.leave?.note || r.permit?.reason || '' });
         }
       }
       return { rows };
@@ -734,7 +737,8 @@ const DATASETS = {
       { h: 'WFH', key: 'wfh', type: 'int', width: 6 }, { h: 'Terlambat', key: 'terlambat', type: 'int', width: 8 },
       { h: 'Total telat (menit)', key: 'late_min', type: 'int', width: 10 },
       { h: 'Potongan telat', key: 'late_deduction', type: 'money', private: true, width: 13 },
-      { h: 'Pulang awal', key: 'pulang_awal', type: 'int', width: 8 }, { h: 'Izin', key: 'izin', type: 'int', width: 6 },
+      { h: 'Tanpa scan pulang', key: 'tanpa_pulang', type: 'int', width: 9 },
+      { h: 'Izin telat', key: 'izin_telat', type: 'int', width: 7 }, { h: 'Izin setengah hari', key: 'setengah', type: 'int', width: 9 }, { h: 'Izin', key: 'izin', type: 'int', width: 6 },
       { h: 'Sakit', key: 'sakit', type: 'int', width: 6 }, { h: 'Cuti', key: 'cuti', type: 'int', width: 6 },
       { h: 'Dinas', key: 'dinas', type: 'int', width: 6 }, { h: 'Alpa', key: 'alpa', type: 'int', width: 6 },
       { h: 'Tanpa surat', key: 'nodoc', type: 'int', width: 8 },
@@ -744,7 +748,7 @@ const DATASETS = {
       const rows = attendance.monthly(month, { branchId: branch });
       const extra = daysOfMonth(month).map((d) => ({ h: d.slice(8), key: `d${d.slice(8)}`, width: 11 }));
       for (const r of rows) {
-        r.day_deduction = r.absent_deduction + r.nodoc_deduction;
+        r.day_deduction = r.absent_deduction + r.nodoc_deduction + r.half_deduction;
         for (const d of r.days) r[`d${d.date.slice(8)}`] = d.in ? `${d.in}-${d.out || ''}` : DAY_CODE[d.status] ?? '';
       }
       return { rows, extraCols: extra, legend: 'Kode harian: jam masuk-pulang, A = alpa, I = izin, S = sakit, C = cuti, D = dinas, L = libur.' };
@@ -753,10 +757,10 @@ const DATASETS = {
 
   pengajuan: {
     title: 'Pengajuan & persetujuan', sheet: 'Pengajuan', period: 'range', maxDays: 400,
-    desc: 'Pengajuan WFH, izin, sakit, cuti, dinas beserta keputusan atasan.',
+    desc: 'Pengajuan WFH, izin (termasuk telat & setengah hari), sakit, cuti, dinas beserta keputusan atasan.',
     cols: [
       { h: 'Diajukan', key: 'created_at', width: 18 }, { h: 'ID', key: 'pin', width: 10 }, { h: 'Nama', key: 'name', width: 22 },
-      { h: 'Jenis', key: 'type', width: 10 }, { h: 'Dari', key: 'date_from', width: 11 }, { h: 'Sampai', key: 'date_to', width: 11 },
+      { h: 'Jenis', key: 'type', width: 16 }, { h: 'Rincian', key: 'detail', width: 28 }, { h: 'Dari', key: 'date_from', width: 11 }, { h: 'Sampai', key: 'date_to', width: 11 },
       { h: 'Alasan', key: 'reason', width: 30 }, { h: 'Status', key: 'status', width: 11 },
       { h: 'Diputuskan oleh', key: 'approver_name', width: 18 }, { h: 'Waktu keputusan', key: 'decided_at', width: 18 },
       { h: 'Catatan keputusan', key: 'decision_note', width: 24 }, { h: 'Lampiran', key: 'has_file', type: 'bool', width: 9 },
@@ -765,7 +769,7 @@ const DATASETS = {
       const rows = db.prepare(`SELECT r.*, e.pin, e.name, (r.attachment_id IS NOT NULL) AS has_file FROM requests r
         JOIN employees e ON e.id = r.employee_id ${all ? '' : 'WHERE r.date_to >= ? AND r.date_from <= ?'}
         ORDER BY r.date_from, r.id`).all(...(all ? [] : [from, to]));
-      for (const r of rows) { r.type = REQUEST_TYPES[r.type] || r.type; r.status = REQ_STATUS[r.status] || r.status; }
+      for (const r of rows) { r.detail = permits.describe(r.type, r.detail); r.type = REQUEST_TYPES[r.type] || r.type; r.status = REQ_STATUS[r.status] || r.status; }
       return { rows };
     },
   },

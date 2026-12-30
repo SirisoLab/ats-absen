@@ -239,6 +239,7 @@ addColumn('logs', 'device_id', 'INTEGER REFERENCES devices(id) ON DELETE SET NUL
 addColumn('sync_history', 'device_id', 'INTEGER REFERENCES devices(id) ON DELETE SET NULL');
 addColumn('leaves', 'has_document', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leaves', 'request_id', 'INTEGER');
+addColumn('requests', 'detail', "TEXT NOT NULL DEFAULT ''"); // izin telat: jam datang; setengah hari: pagi | siang (lihat permits.js)
 db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_emp_nik ON employees(nik) WHERE nik <> ''");
 
 const DEFAULT_SETTINGS = {
@@ -256,8 +257,10 @@ const DEFAULT_SETTINGS = {
   require_location: '1',
   deduct_absent_per_day: '0',  // alpa (tanpa keterangan)
   deduct_nodoc_per_day: '0',   // izin/sakit tanpa surat
+  deduct_half_day: '0',        // izin setengah hari yang disetujui
+  late_permit_free: '1',       // 1 = izin telat yang disetujui tidak kena potongan telat
   break_start: '12:00',        // jam istirahat
-  break_end: '13:00',          // scan sebelum jam ini tidak pernah dihitung pulang
+  break_end: '13:00',          // batas untuk izin setengah hari & kerja di hari libur
 };
 const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insSetting.run(k, v);

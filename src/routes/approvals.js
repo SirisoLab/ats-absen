@@ -4,6 +4,7 @@ const { db, tx } = require('../db');
 const { requireApprover } = require('../auth');
 const { h, bad, workDatesFor } = require('./util');
 const { fmtDateTime } = require('../time');
+const { isPartial } = require('../permits');
 
 const router = express.Router();
 router.use(requireApprover);
@@ -47,7 +48,7 @@ router.post('/:id/decide', h((req, res) => {
   tx(() => {
     db.prepare(`UPDATE requests SET status = ?, approver_name = ?, decided_at = ?, decision_note = ? WHERE id = ?`)
       .run(action === 'approve' ? 'approved' : 'rejected', req.user.name, fmtDateTime(new Date()), note, r.id);
-    if (action === 'approve' && r.type !== 'wfh') {
+    if (action === 'approve' && r.type !== 'wfh' && !isPartial(r.type)) {
       // Izin/sakit/cuti/dinas → dicatat sebagai keterangan di hari kerja yang tercakup
       const up = db.prepare(`INSERT INTO leaves(employee_id, date, type, note, has_document, request_id) VALUES (?,?,?,?,?,?)
         ON CONFLICT(employee_id, date) DO UPDATE SET type = excluded.type, note = excluded.note,

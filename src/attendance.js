@@ -5,9 +5,12 @@ const { today, toMinutes, daysOfMonth } = require('./time');
 
 // Aturan scan pulang:
 // - scan pertama = masuk;
-// - scan sebelum jam selesai istirahat (bawaan 13:00) = aktivitas biasa / istirahat, tidak pernah dihitung pulang;
-// - scan terakhir sejak jam selesai istirahat = pulang (sebelum jam pulang jadwal tercatat pulang awal);
+// - scan terakhir sejak jam pulang jadwal (mis. 17:00, Sabtu 16:00) = pulang;
+// - scan lain sebelum jam pulang = aktivitas biasa / istirahat, tidak pernah dihitung pulang;
+// - masuk di hari libur (tanpa jam pulang): scan terakhir sejak selesai istirahat = pulang;
 // - pulang minimal 30 menit setelah scan masuk.
+// Izin sebagian hari (permits.js) menggeser jam kerja hari itu: izin telat menggeser batas telat,
+// setengah hari menggeser jam masuk ke selesai istirahat, atau jam pulang ke mulai istirahat.
 const MIN_GAP_OUT = 30;
 const LEAVE_NO_DEDUCT = ['cuti', 'dinas']; // tidak dipotong walau tanpa surat
 
@@ -63,15 +66,38 @@ function loadContext(from, to, { employeeIds = null, includeInactive = false, br
   const wfh = db.prepare(`SELECT employee_id, date_from, date_to FROM requests
     WHERE type = 'wfh' AND status = 'approved' AND date_to >= ? AND date_from <= ?`).all(from, to);
 
+  const permits = new Map();
+  for (const p of db.prepare(`SELECT id, employee_id, date_from AS date, type, detail, reason FROM requests
+    WHERE type IN ('telat','setengah') AND status = 'approved' AND date_from >= ? AND date_from <= ?`).all(from, to)) {
+    permits.set(`${p.employee_id}|${p.date}`, p);
+  }
+
   const s = getSettings();
+  const hhmm = (v, def) => (/^\d\d:\d\d/.test(v || '') ? toMinutes(v) : def);
   return {
-    shifts, shiftById, employees, scans, leaves, wfh,
+    shifts, shiftById, employees, scans, leaves, wfh, permits,
     holidays: require('./holidays').holidayMap(from, to),
     rules: getLateRules(),
     absentRate: Number(s.deduct_absent_per_day) || 0,
     nodocRate: Number(s.deduct_nodoc_per_day) || 0,
-    breakEnd: /^\d\d:\d\d/.test(s.break_end || '') ? toMinutes(s.break_end) : 13 * 60,
+    halfRate: Number(s.deduct_half_day) || 0,
+    latePermitFree: s.late_permit_free !== '0',
+    breakStart: hhmm(s.break_start, 12 * 60),
+    breakEnd: hhmm(s.break_end, 13 * 60),
   };
+}
+
+const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+// Jam kerja yang berlaku hari itu (menit), setelah izin setengah hari.
+function workHours(sched, permit, ctx) {
+  let start = toMinutes(sched.start), end = toMinutes(sched.end);
+  if (permit?.type === 'setengah') {
+    const mid = Math.round((start + end) / 2); // jadwal yang tidak melewati jam istirahat: pakai titik tengah
+    const inside = (m) => (m > start && m < end ? m : mid);
+    if (permit.detail === 'pagi') start = inside(ctx.breakEnd); else end = inside(ctx.breakStart);
+  }
+  return { start, end };
 }
 
 function evaluate(emp, date, ctx) {
@@ -83,21 +109,26 @@ function evaluate(emp, date, ctx) {
   const times = list.map((x) => x.t);
   const leave = ctx.leaves.get(`${emp.id}|${date}`) || null;
   const isWfh = ctx.wfh.some((w) => w.employee_id === emp.id && date >= w.date_from && date <= w.date_to);
+  const permit = (sched && ctx.permits.get(`${emp.id}|${date}`)) || null;
+  const work = sched ? workHours(sched, permit, ctx) : null;
   const now = today();
 
   const first = times[0] || null;
   const last = times.length > 1 ? times[times.length - 1] : null;
-  const breakEnd = ctx.breakEnd ?? 13 * 60;
-  const out = last && toMinutes(last) >= breakEnd && toMinutes(last) - toMinutes(first) >= MIN_GAP_OUT ? last : null;
+  const outFrom = work ? work.end : ctx.breakEnd;
+  const out = last && toMinutes(last) >= outFrom && toMinutes(last) - toMinutes(first) >= MIN_GAP_OUT ? last : null;
+  // Scan sore sebelum jam pulang: bukan pulang, tapi ditampilkan supaya HRD bisa menilai.
+  const lastScan = !out && last && toMinutes(last) >= ctx.breakEnd ? last : null;
 
-  let status, lateMin = 0, earlyMin = 0, lateDeduction = 0, dayDeduction = 0, deductReason = '';
+  let status, lateMin = 0, lateDeduction = 0, dayDeduction = 0, deductReason = '';
   if (first) {
     if (sched) {
-      lateMin = Math.max(0, toMinutes(first) - toMinutes(sched.start));
+      const dueIn = permit?.type === 'telat' && ctx.latePermitFree ? toMinutes(permit.detail) : work.start;
+      lateMin = Math.max(0, toMinutes(first) - dueIn);
       status = lateMin > shift.late_tolerance ? 'terlambat' : 'hadir';
       if (status === 'terlambat') lateDeduction = lateAmount(lateMin, ctx.rules);
       else lateMin = 0;
-      if (out) earlyMin = Math.max(0, toMinutes(sched.end) - toMinutes(out));
+      if (permit?.type === 'setengah' && ctx.halfRate) { dayDeduction = ctx.halfRate; deductReason = 'Izin setengah hari'; }
     } else {
       status = 'hadir'; // masuk di hari libur
     }
@@ -118,9 +149,11 @@ function evaluate(emp, date, ctx) {
   return {
     employee_id: emp.id, pin: emp.pin, name: emp.name, department: emp.department, branch: emp.branch || '',
     shift: sched ? { name: shift.name, start: sched.start, end: sched.end } : null,
-    date, in: first ? first.slice(0, 5) : null, out: out ? out.slice(0, 5) : null,
+    work: work ? { start: hm(work.start), end: hm(work.end) } : null,
+    permit: permit ? { id: permit.id, type: permit.type, detail: permit.detail, reason: permit.reason } : null,
+    date, in: first ? first.slice(0, 5) : null, out: out ? out.slice(0, 5) : null, last_scan: lastScan ? lastScan.slice(0, 5) : null,
     scans: times.length, online: list.some((x) => x.source === 'online'), wfh: isWfh,
-    status, late_min: lateMin, early_min: earlyMin, leave, holiday: holiday ? holiday.name : '',
+    status, late_min: lateMin, leave, holiday: holiday ? holiday.name : '',
     late_deduction: lateDeduction, day_deduction: dayDeduction, deduct_reason: deductReason,
   };
 }
@@ -136,21 +169,23 @@ function monthly(month, opts) {
   const now = today();
   return ctx.employees.map((e) => {
     const r = { employee_id: e.id, pin: e.pin, name: e.name, department: e.department, position: e.position, branch: e.branch || '',
-      workdays: 0, hadir: 0, hadir_kerja: 0, terlambat: 0, late_min: 0, pulang_awal: 0, wfh: 0,
+      workdays: 0, hadir: 0, hadir_kerja: 0, terlambat: 0, late_min: 0, tanpa_pulang: 0, izin_telat: 0, setengah: 0, wfh: 0,
       izin: 0, sakit: 0, cuti: 0, dinas: 0, alpa: 0, nodoc: 0,
-      late_deduction: 0, absent_deduction: 0, nodoc_deduction: 0, days: [] };
+      late_deduction: 0, absent_deduction: 0, nodoc_deduction: 0, half_deduction: 0, days: [] };
     for (const d of days) {
       const ev = evaluate(e, d, ctx);
-      r.days.push({ date: d, status: ev.status, in: ev.in, out: ev.out, late_min: ev.late_min, holiday: ev.holiday,
+      r.days.push({ date: d, status: ev.status, in: ev.in, out: ev.out, last_scan: ev.last_scan, permit: ev.permit, late_min: ev.late_min, holiday: ev.holiday,
         late_deduction: ev.late_deduction, day_deduction: ev.day_deduction, deduct_reason: ev.deduct_reason,
         wfh: ev.wfh, online: ev.online, shift: ev.shift, leave: ev.leave ? { type: ev.leave.type, has_document: ev.leave.has_document } : null });
       if (d > now) continue;
       if (ev.shift) r.workdays++;
       if (ev.status === 'hadir' || ev.status === 'terlambat') { r.hadir++; if (ev.shift) r.hadir_kerja++; if (ev.wfh) r.wfh++; }
       if (ev.status === 'terlambat') { r.terlambat++; r.late_min += ev.late_min; r.late_deduction += ev.late_deduction; }
-      if (ev.early_min > 0) r.pulang_awal++;
+      if (d < now && ev.shift && ev.in && !ev.out) r.tanpa_pulang++;
+      if (ev.in && ev.permit) r[ev.permit.type === 'telat' ? 'izin_telat' : 'setengah']++;
       if (['izin', 'sakit', 'cuti', 'dinas', 'alpa'].includes(ev.status)) r[ev.status]++;
       if (ev.status === 'alpa') r.absent_deduction += ev.day_deduction;
+      else if (ev.in && ev.day_deduction) r.half_deduction += ev.day_deduction;
       else if (ev.day_deduction) { r.nodoc++; r.nodoc_deduction += ev.day_deduction; }
     }
     return r;

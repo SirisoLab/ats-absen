@@ -8,13 +8,13 @@ const files = require('../files');
 const auth = require('../auth');
 const { h, bad, int, dateRange } = require('./util');
 const { cleanEmployee, PRIVATE_FIELDS, guardItEdit } = require('../employees');
-const { today, isValidDate, isValidMonth, fmtDate } = require('../time');
+const { today, isValidDate, isValidMonth, fmtDate, fmtDateTime } = require('../time');
 
 const router = express.Router();
 router.use(auth.requireAdmin);
 
 // Peran IT tidak melihat nominal potongan (bagian dari gaji). Nilainya dinolkan di respons.
-const MONEY_KEYS = new Set(['late_deduction', 'day_deduction', 'absent_deduction', 'nodoc_deduction']);
+const MONEY_KEYS = new Set(['late_deduction', 'day_deduction', 'absent_deduction', 'nodoc_deduction', 'half_deduction']);
 function hideMoney(user, obj) {
   if (!user?.isIT) return obj;
   const walk = (o) => {
@@ -125,6 +125,18 @@ router.post('/leaves', h((req, res) => {
   db.prepare(`INSERT INTO leaves(employee_id, date, type, note, has_document) VALUES (?, ?, ?, ?, ?)
               ON CONFLICT(employee_id, date) DO UPDATE SET type = excluded.type, note = excluded.note, has_document = excluded.has_document`)
     .run(Number(employee_id), date, type, String(note || '').slice(0, 200), has_document ? 1 : 0);
+  res.json({ ok: true });
+}));
+// Izin telat / setengah hari yang dicatat HRD langsung
+router.post('/permits', h((req, res) => {
+  const { employee_id, date, type, detail, note } = req.body || {};
+  if (!db.prepare('SELECT 1 FROM employees WHERE id = ?').get(Number(employee_id))) throw bad('Karyawan tidak ditemukan.', 404);
+  res.json({ id: permits.record(Number(employee_id), type, date, detail, note, req.user.name) });
+}));
+router.delete('/permits/:id', h((req, res) => {
+  const r = db.prepare("UPDATE requests SET status = 'cancelled', approver_name = ?, decided_at = ? WHERE id = ? AND type IN ('telat','setengah') AND status = 'approved'")
+    .run(req.user.name, fmtDateTime(new Date()), Number(req.params.id));
+  if (!r.changes) throw bad('Izin tidak ditemukan.', 404);
   res.json({ ok: true });
 }));
 router.delete('/leaves/:id', h((req, res) => {
@@ -276,9 +288,9 @@ router.get('/report.csv', h((req, res) => {
   const code = { alpa: 'A', izin: 'I', sakit: 'S', cuti: 'C', dinas: 'D', libur: 'L' };
   sendCsv(res, `rekap-absensi-${month}.csv`, [
     ['ID', 'Nama', 'Departemen', 'Hari Kerja', 'Hadir', 'WFH', 'Terlambat', 'Total Telat (menit)', 'Potongan Telat',
-      'Pulang Awal', 'Izin', 'Sakit', 'Cuti', 'Dinas', 'Alpa', 'Tanpa Surat', 'Potongan Tidak Masuk', ...days],
+      'Tanpa Scan Pulang', 'Izin Telat', 'Izin Setengah Hari', 'Izin', 'Sakit', 'Cuti', 'Dinas', 'Alpa', 'Tanpa Surat', 'Potongan Tidak Masuk', ...days],
     ...rows.map((r) => [r.pin, r.name, r.department, r.workdays, r.hadir, r.wfh, r.terlambat, r.late_min, r.late_deduction,
-      r.pulang_awal, r.izin, r.sakit, r.cuti, r.dinas, r.alpa, r.nodoc, r.absent_deduction + r.nodoc_deduction,
+      r.tanpa_pulang, r.izin_telat, r.setengah, r.izin, r.sakit, r.cuti, r.dinas, r.alpa, r.nodoc, r.absent_deduction + r.nodoc_deduction + r.half_deduction,
       ...r.days.map((d) => (d.in ? `${d.in}-${d.out || ''}` : code[d.status] || ''))]),
   ]);
 }));
@@ -373,6 +385,7 @@ router.delete('/devices/:id', h((req, res) => {
 
 // ---------- Hari libur ----------
 const holidays = require('../holidays');
+const permits = require('../permits');
 router.get('/holidays', h((req, res) => {
   const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : today().slice(0, 4);
   res.json({ year, rows: holidays.list(year), kinds: holidays.KINDS, presetYears: Object.keys(holidays.PRESETS) });
@@ -449,8 +462,8 @@ router.put('/settings', h((req, res) => {
   if (b.device_ip && !/^(\d{1,3}\.){3}\d{1,3}$/.test(b.device_ip)) throw bad('Alamat IP mesin tidak valid.');
   if (b.device_mode && !['tcp', 'adms', 'demo'].includes(b.device_mode)) throw bad('Mode tidak valid.');
   if (b.online_mode && !['wfh', 'all'].includes(b.online_mode)) throw bad('Mode absen online tidak valid.');
-  for (const k of ['deduct_absent_per_day', 'deduct_nodoc_per_day']) if (k in b) b[k] = Math.max(0, int(b[k]));
-  for (const k of ['require_selfie', 'require_location']) if (k in b) b[k] = b[k] === true || b[k] === '1' ? '1' : '0';
+  for (const k of ['deduct_absent_per_day', 'deduct_nodoc_per_day', 'deduct_half_day']) if (k in b) b[k] = Math.max(0, int(b[k]));
+  for (const k of ['require_selfie', 'require_location', 'late_permit_free']) if (k in b) b[k] = b[k] === true || b[k] === '1' ? '1' : '0';
   if ('break_start' in b || 'break_end' in b) {
     const cur = getSettings();
     const start = String(b.break_start ?? cur.break_start).slice(0, 5);

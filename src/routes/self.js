@@ -5,6 +5,7 @@ const auth = require('../auth');
 const attendance = require('../attendance');
 const payroll = require('../payroll');
 const files = require('../files');
+const permits = require('../permits');
 const { h, bad, REQUEST_TYPES } = require('./util');
 const { today, fmtDate, fmtDateTime, isValidDate, isValidMonth } = require('../time');
 
@@ -35,7 +36,7 @@ router.get('/today', h((req, res) => {
   res.json({
     date,
     employee: { name: emp.name, pin: emp.pin, department: emp.department, position: emp.position, photo_id: emp.photo_id },
-    schedule: ev?.shift || null,
+    schedule: ev?.work || null, permit: ev?.permit || null, last_scan: ev?.last_scan || null,
     status: ev?.status, in: ev?.in, out: ev?.out, late_min: ev?.late_min || 0, late_deduction: ev?.late_deduction || 0,
     wfh: !!ev?.wfh, leave: ev?.leave ? { type: ev.leave.type } : null,
     scans, online: allowed, field: !!emp.field_work,
@@ -126,7 +127,8 @@ router.get('/requests', h((req, res) => {
 
 router.post('/requests', h((req, res) => {
   const emp = me(req);
-  const { type, date_from, date_to, reason, attachment, attachment_name } = req.body || {};
+  const { type, date_from, reason, attachment, attachment_name } = req.body || {};
+  const date_to = permits.isPartial(type) ? date_from : req.body?.date_to; // izin sebagian hari: satu tanggal
   if (!REQUEST_TYPES[type]) throw bad('Jenis pengajuan tidak valid.');
   if (!isValidDate(date_from) || !isValidDate(date_to)) throw bad('Tanggal tidak valid.');
   if (date_to < date_from) throw bad('Tanggal selesai tidak boleh sebelum tanggal mulai.');
@@ -135,14 +137,13 @@ router.post('/requests', h((req, res) => {
   const back = new Date(); back.setDate(back.getDate() - 30);
   if (date_from < fmtDate(back)) throw bad('Pengajuan paling lama 30 hari ke belakang.');
   if (!String(reason || '').trim()) throw bad('Tuliskan alasan pengajuan.');
-  const overlap = db.prepare(`SELECT id FROM requests WHERE employee_id = ? AND status IN ('pending','approved')
-    AND date_from <= ? AND date_to >= ?`).get(emp.id, date_to, date_from);
-  if (overlap) throw bad('Sudah ada pengajuan lain di tanggal tersebut.');
+  const detail = permits.isPartial(type) ? permits.clean(emp.id, type, date_from, req.body?.detail) : '';
+  if (permits.findOverlap(emp.id, type, date_from, date_to)) throw bad('Sudah ada pengajuan lain di tanggal tersebut.');
 
   const id = tx(() => {
     const fileId = attachment ? files.saveDataUrl(attachment, { employeeId: emp.id, kind: 'doc', name: attachment_name }) : null;
-    return Number(db.prepare(`INSERT INTO requests(employee_id, type, date_from, date_to, reason, attachment_id) VALUES (?,?,?,?,?,?)`)
-      .run(emp.id, type, date_from, date_to, String(reason).trim().slice(0, 500), fileId).lastInsertRowid);
+    return Number(db.prepare(`INSERT INTO requests(employee_id, type, date_from, date_to, detail, reason, attachment_id) VALUES (?,?,?,?,?,?,?)`)
+      .run(emp.id, type, date_from, date_to, detail, String(reason).trim().slice(0, 500), fileId).lastInsertRowid);
   });
   res.json({ id });
 }));

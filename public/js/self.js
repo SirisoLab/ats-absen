@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const { $, $$, esc, pad, todayStr, longDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
-    STATUS, REQ_TYPES, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, timers } = App;
+    STATUS, REQ_TYPES, permitText, permitFields, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, timers } = App;
   const EMP = ['employee'];
 
   function getPosition() {
@@ -39,7 +39,10 @@
       return { p, time, label: m < toMin(sch.start) ? `Masuk pukul ${sch.start}` : m >= toMin(sch.end) ? 'Jam kerja selesai' : `Pulang pukul ${sch.end}` };
     };
     const R = 92, C = 2 * Math.PI * R, rs = ring();
-    const action = d.scans.length ? 'pulang' : 'masuk';
+    // Sebelum jam pulang, scan berikutnya hanya aktivitas biasa (bukan pulang)
+    const early = sch && new Date().getHours() * 60 + new Date().getMinutes() < toMin(sch.end);
+    const action = !d.scans.length ? 'masuk' : early ? 'biasa' : 'pulang';
+    const ACT = { masuk: 'Absen masuk', pulang: 'Absen pulang', biasa: 'Catat scan' }[action];
     const statusText = d.leave ? STATUS[d.leave.type] : d.in ? (d.status === 'terlambat' ? `Terlambat ${d.late_min} menit` : 'Tepat waktu') : sch ? 'Belum absen' : 'Libur';
 
     el.innerHTML = `
@@ -50,6 +53,7 @@
           <div class="chip-row wrap">
             <span class="chip">${ICON.calendar}${sch ? `${DAYS[new Date().getDay()]} ${sch.start}–${sch.end}` : 'Hari libur'}</span>
             ${d.wfh ? `<span class="chip chip-blue">${ICON.home}WFH disetujui</span>` : d.field ? `<span class="chip chip-blue">${ICON.pin}Karyawan lapangan</span>` : ''}
+            ${d.permit ? `<span class="chip chip-blue">${ICON.clock}${REQ_TYPES[d.permit.type]}: ${esc(permitText(d.permit))}</span>` : ''}
             ${d.pending ? `<a class="chip" href="#/pengajuan">${d.pending} pengajuan menunggu</a>` : ''}
           </div>
         </div>
@@ -69,7 +73,8 @@
           </div>
           ${d.late_deduction ? `<p class="small warn-text" style="margin:0;text-align:center">Potongan keterlambatan hari ini: −${rp(d.late_deduction)}</p>` : ''}
           ${d.online.ok ? `
-            <button class="btn btn-primary btn-xl" id="clock">${ICON.finger}Absen ${action} sekarang</button>
+            <button class="btn btn-primary btn-xl" id="clock">${ICON.finger}${ACT} sekarang</button>
+            ${action === 'biasa' ? `<p class="small muted center-text">Jam pulang mulai ${sch.end}. Scan sebelum itu tidak dihitung pulang.</p>` : ''}
             <p class="small muted center-text">${esc(d.online.reason)}${d.require_selfie ? ' Siapkan swafoto' : ''}${d.require_location ? `${d.require_selfie ? ' &' : ' Aktifkan'} lokasi GPS` : ''}.</p>`
           : `<div class="info-box">${ICON.finger}<div><b>Absen di mesin kantor</b><span>${esc(d.online.reason)}</span></div></div>
             <a class="btn btn-xl" href="#/pengajuan?type=wfh">${ICON.home}Ajukan WFH</a>`}
@@ -80,11 +85,11 @@
           <section class="card">
             <div class="card-head"><h2>Catatan hari ini</h2><span class="muted small">${d.scans.length} scan</span></div>
             ${d.scans.length ? `<ul class="feed">${d.scans.map((s, i) => `<li><span class="time">${esc(s.time)}</span>
-              <div class="who"><b>${i === 0 ? 'Masuk' : i === d.scans.length - 1 ? 'Pulang' : 'Scan'}</b><span>${s.source === 'online' ? 'Absen online' : 'Mesin kantor'}</span></div>
+              <div class="who"><b>${i === 0 ? 'Masuk' : i === d.scans.length - 1 && d.out ? 'Pulang' : 'Scan'}</b><span>${s.source === 'online' ? 'Absen online' : 'Mesin kantor'}</span></div>
               <span class="check">${ICON.tick}</span></li>`).join('')}</ul>` : '<div class="empty">Belum ada catatan hari ini.</div>'}
           </section>
           <section class="card quick">
-            <a href="#/pengajuan">${ICON.doc}<span>Ajukan izin / sakit / cuti</span>${ICON.right}</a>
+            <a href="#/pengajuan">${ICON.doc}<span>Ajukan izin / telat / sakit / cuti</span>${ICON.right}</a>
             <a href="#/riwayat">${ICON.calendar}<span>Riwayat kehadiran</span>${ICON.right}</a>
             <a href="#/slip">${ICON.wallet}<span>Slip gaji</span>${ICON.right}</a>
           </section>
@@ -107,8 +112,8 @@
       const posPromise = d.require_location ? getPosition() : Promise.resolve(null);
       let pos = null;
       const dialog = modal({
-        title: `Absen ${action}`, desc: `${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} · ${{ wfh: 'WFH', lapangan: 'Lapangan' }[d.online.mode] || 'Online'}`,
-        submit: `Kirim absen ${action}`,
+        title: ACT, desc: `${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} · ${{ wfh: 'WFH', lapangan: 'Lapangan' }[d.online.mode] || 'Online'}`,
+        submit: 'Kirim',
         body: `${photo ? `<img class="selfie-preview" src="${photo}" alt="Swafoto">` : ''}
           ${d.require_location ? `<p class="loc-line" id="loc">${ICON.pin}<span>Mencari lokasi…</span></p>` : ''}
           <label class="field"><span>Catatan <span class="hint">(opsional)</span></span><input name="note" maxlength="200" placeholder="${d.online.mode === 'lapangan' ? 'mis. kunjungan ke Toko Maju, Jl. Merdeka' : 'mis. kerja dari rumah, rapat online'}"></label>`,
@@ -120,7 +125,7 @@
       posPromise.then((p) => { pos = p; const l = $('#loc'); if (l && p) l.innerHTML = `${ICON.pin}<span>Lokasi ditemukan (akurasi ±${Math.round(p.accuracy)} m)</span>`; })
         .catch((err) => { const l = $('#loc'); if (l) { l.classList.add('err'); l.innerHTML = `${ICON.pin}<span>${esc(err.message)}</span>`; } });
       const ok = await dialog;
-      if (ok) { toast(`Absen ${action} tercatat pukul ${ok.time}.`); render(); }
+      if (ok) { toast(`${ACT} pukul ${ok.time} tersimpan.`); render(); }
     };
     if (d.field) bindVisits(el, d);
   }, EMP);
@@ -189,18 +194,20 @@
   route('pengajuan', async (el, params) => {
     const { rows } = await api('/self/requests');
     const pre = params.get('type') || 'izin';
-    const TYPES = [['wfh', 'WFH', ICON.home, 'Kerja dari rumah, absen online'], ['izin', 'Izin', ICON.doc, 'Keperluan pribadi'],
+    const TYPES = [['wfh', 'WFH', ICON.home, 'Kerja dari rumah, absen online'], ['izin', 'Izin', ICON.doc, 'Sehari penuh'],
+      ['telat', 'Izin telat', ICON.clock, 'Datang lebih siang'], ['setengah', 'Setengah hari', ICON.clock, 'Masuk siang atau pulang siang'],
       ['sakit', 'Sakit', ICON.check, 'Lampirkan surat dokter'], ['cuti', 'Cuti', ICON.calendar, 'Cuti tahunan'], ['dinas', 'Dinas luar', ICON.pin, 'Tugas kantor di luar']];
     el.innerHTML = `
-      <div class="page-head"><div><h1>Pengajuan</h1><p>WFH, izin, sakit, cuti, dan dinas luar. Disetujui oleh atasan langsung Anda.</p></div></div>
+      <div class="page-head"><div><h1>Pengajuan</h1><p>WFH, izin, izin telat, setengah hari, sakit, cuti, dan dinas luar. Disetujui oleh atasan langsung Anda.</p></div></div>
       <div class="grid-2">
         <form class="card" id="req">
           <div class="card-head"><h2>Buat pengajuan</h2></div>
           <div class="card-body stack" style="gap:14px">
             <div class="type-cards">${TYPES.map(([v, l, ic, hint]) => `<label class="type-card"><input type="radio" name="type" value="${v}" ${v === pre ? 'checked' : ''}>${ic}<b>${l}</b><span>${hint}</span></label>`).join('')}</div>
             <div class="form-grid">
-              <label class="field"><span>Dari tanggal</span><input type="date" name="date_from" required value="${todayStr()}"></label>
-              <label class="field"><span>Sampai tanggal</span><input type="date" name="date_to" required value="${todayStr()}"></label>
+              <label class="field"><span id="from-lbl">Dari tanggal</span><input type="date" name="date_from" required value="${todayStr()}"></label>
+              <label class="field" id="to-box"><span>Sampai tanggal</span><input type="date" name="date_to" required value="${todayStr()}"></label>
+              <div id="permit-box" hidden></div>
             </div>
             <label class="field"><span>Alasan</span><textarea name="reason" rows="3" required maxlength="500" placeholder="Jelaskan singkat keperluan Anda"></textarea></label>
             <div class="field"><span>Lampiran <span class="hint">surat dokter / surat keterangan (foto atau PDF)</span></span>
@@ -214,6 +221,7 @@
           ${rows.length ? `<ul class="req-mine">${rows.map((r) => `<li>
             <div><span class="type-pill t-${r.type}">${REQ_TYPES[r.type]}</span> ${reqBadge(r.status)}</div>
             <b>${r.date_from === r.date_to ? esc(longDate(r.date_from)) : `${esc(medDate(r.date_from))} – ${esc(medDate(r.date_to))}`}</b>
+            ${permitText(r) ? `<span class="small">${esc(permitText(r))}</span>` : ''}
             <span class="small muted">${esc(r.reason)}</span>
             ${r.attachment_id ? `<a class="small" href="/api/files/${r.attachment_id}" target="_blank">Lihat lampiran</a>` : ''}
             ${r.approver_name && r.status !== 'cancelled' ? `<span class="small muted">Oleh ${esc(r.approver_name)}${r.decision_note ? ` — “${esc(r.decision_note)}”` : ''}</span>` : ''}
@@ -229,8 +237,15 @@
         ? (attachment ? 'Lampiran terpasang. Hari izin/sakit tidak dipotong.' : 'Tanpa surat, hari izin/sakit dikenai potongan harian.') : 'Lampiran opsional.';
       $('#doc-hint', el).className = `small ${['sakit', 'izin'].includes(t) && !attachment ? 'warn-text' : 'muted'}`;
     };
-    $$('input[name=type]', f).forEach((r) => r.onchange = hint); hint();
-    f.date_from.onchange = () => { if (f.date_to.value < f.date_from.value) f.date_to.value = f.date_from.value; };
+    const syncType = () => {
+      const partial = permitFields(f.type.value);
+      $('#from-lbl', el).textContent = partial ? 'Tanggal' : 'Dari tanggal';
+      $('#to-box', el).hidden = !!partial; $('#permit-box', el).hidden = !partial; $('#permit-box', el).innerHTML = partial;
+      if (partial) f.date_to.value = f.date_from.value;
+      hint();
+    };
+    $$('input[name=type]', f).forEach((r) => r.onchange = syncType); syncType();
+    f.date_from.onchange = () => { if (permitFields(f.type.value) || f.date_to.value < f.date_from.value) f.date_to.value = f.date_from.value; };
     $('#att', el).onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       try { attachment = await readFile(file, { maxDim: 1800 }); attachmentName = file.name; $('#att-name', el).textContent = file.name; $('#drop', el).classList.add('has'); hint(); }
@@ -255,7 +270,7 @@
     const month = params.get('month') || todayStr().slice(0, 7);
     const { data: r, rules } = await api(`/self/attendance?month=${month}`);
     const days = r.days.filter((x) => x.date <= todayStr()).reverse();
-    const cut = r.late_deduction + r.absent_deduction + r.nodoc_deduction;
+    const cut = r.late_deduction + r.absent_deduction + r.nodoc_deduction + r.half_deduction;
     el.innerHTML = `
       <div class="page-head">
         <div><h1>Riwayat kehadiran</h1><p>${esc(monthName(month))}</p></div>
@@ -271,7 +286,7 @@
         <div class="card-head"><h2>Per hari</h2><span class="small muted">Aturan telat: ${rules.map((x) => `${x.from_min}${x.to_min ? `–${x.to_min}` : '+'} mnt −${rp(x.amount)}`).join(' · ') || 'tidak ada potongan'}</span></div>
         ${days.length ? `<ul class="day-list">${days.map((x) => { const c = x.late_deduction + x.day_deduction; return `<li class="${x.status === 'libur' ? 'off' : ''}">
           <div class="dl-date"><b>${new Date(`${x.date}T00:00:00`).getDate()}</b><span>${DAYS[new Date(`${x.date}T00:00:00`).getDay()].slice(0, 3)}</span></div>
-          <div class="dl-main"><div>${badge(x.status)}${x.wfh ? ' <span class="badge b-online">WFH</span>' : ''}</div>
+          <div class="dl-main"><div>${badge(x.status)}${x.wfh ? ' <span class="badge b-online">WFH</span>' : ''}${x.permit ? ` <span class="badge b-izin">${REQ_TYPES[x.permit.type]}</span>` : ''}</div>
             <span class="small muted">${x.in ? `Masuk ${x.in}${x.out ? ` · pulang ${x.out}` : ''}` : x.shift ? `Jadwal ${x.shift.start}–${x.shift.end}` : ''}${x.late_min ? ` · telat ${x.late_min} mnt` : ''}${x.leave ? (x.leave.has_document ? ' · ada surat' : ' · tanpa surat') : ''}</span></div>
           <div class="dl-cut ${c ? 'neg' : 'muted'}">${c ? `−${rp(c)}` : ''}</div></li>`; }).join('')}</ul>` : '<div class="empty">Belum ada data bulan ini.</div>'}
       </section>`;

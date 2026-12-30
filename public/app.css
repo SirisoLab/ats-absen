@@ -390,6 +390,7 @@ dialog::backdrop { background: rgba(36, 18, 18, .3); backdrop-filter: blur(3px);
 
 /* Kartu navy (sudah absen) */
 .navy-card {
+  display: flex; flex-direction: column;
   background: linear-gradient(180deg, #9e2227 0%, #7a161b 100%); color: #fff; border: 0;
   box-shadow: 0 24px 50px -20px rgba(120,24,28,.7);
   position: relative; overflow: visible; margin-top: 12px;
@@ -401,7 +402,7 @@ dialog::backdrop { background: rgba(36, 18, 18, .3); backdrop-filter: blur(3px);
 .navy-head { display: flex; justify-content: space-between; align-items: baseline; padding: 22px 22px 10px; }
 .navy-head h2 { margin: 0; font-size: 17px; font-weight: 400; }
 .navy-head b { font-size: 34px; font-weight: 300; letter-spacing: -0.02em; }
-.navy-list { list-style: none; margin: 0; padding: 4px 12px 16px; max-height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
+.navy-list { list-style: none; margin: 0; padding: 4px 12px 16px; flex: 1 1 340px; min-height: 0; overflow-y: auto; border-radius: 0 0 var(--r-lg) var(--r-lg); scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
 .navy-list li { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 14px; }
 .navy-list li:hover { background: rgba(255,255,255,.06); }
 .navy-list .ic { width: 36px; height: 36px; border-radius: 50%; background: rgba(255,255,255,.1); display: grid; place-items: center; font-size: 12px; font-weight: 500; flex: none; }
@@ -532,6 +533,7 @@ textarea { resize: vertical; }
 .type-pill { display: inline-flex; padding: 2px 10px; border-radius: 99px; font-size: 11.5px; font-weight: 600; background: var(--sky); color: var(--navy); border: 1px solid var(--line); }
 .t-wfh { background: #e3f4ec; color: #1f8a5c; border-color: #cbeadb; }
 .t-sakit { background: var(--absent-soft); color: var(--absent); border-color: #f3d0d0; }
+.t-telat, .t-setengah { background: var(--late-soft); color: #b86a0c; border-color: #f5ddb8; }
 .t-cuti { background: var(--blue-soft); color: var(--blue); }
 .t-field { background: var(--late-soft); color: #b86a0c; border-color: #f5ddb8; font-size: 10.5px; padding: 1px 8px; vertical-align: 1px; }
 .field.check-row { flex-direction: row; flex-wrap: wrap; }
@@ -543,7 +545,8 @@ textarea { resize: vertical; }
 .req-mine b { font-weight: 500; }
 
 /* Pengajuan: kartu jenis */
-.type-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.type-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+#to-box[hidden], #permit-box[hidden] { display: none; }
 .type-card { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: rgba(255,255,255,.6); cursor: pointer; }
 .type-card input { display: none; }
 .type-card svg { color: var(--blue); width: 20px; height: 20px; }
@@ -676,6 +679,7 @@ textarea { resize: vertical; }
   .bignums { gap: 20px; }
   .bignum b { font-size: 40px; }
   .dash { grid-template-columns: 1fr; grid-template-areas: "star" "week" "clock" "comp" "navy" "tl" "acc"; }
+  .navy-list { flex: 0 1 auto; max-height: 340px; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .form-grid, .radio-cards { grid-template-columns: 1fr; }
   input[type="search"] { width: 100%; }

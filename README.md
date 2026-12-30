@@ -39,11 +39,13 @@ Akun karyawan dibuat dari **Karyawan → Ubah → Akun aplikasi** (isi kata sand
 - **Master potongan telat** (Pengaturan): bawaan telat 5–15 menit (08:05–08:15) = −Rp20.000, 16–30 menit (08:16–08:30) = −Rp40.000. Baris bisa ditambah/diubah; kolom "s/d" kosong berarti ke atas.
 - **Master potongan tidak masuk** (Pengaturan): nominal per hari untuk alpa dan untuk izin/sakit **tanpa surat**. Izin/sakit dengan surat, cuti, dan dinas luar tidak dipotong.
 - **Hari libur** (Pengaturan → Hari libur): libur nasional, cuti bersama, dan libur perusahaan. Tanggal ini bukan hari kerja: tidak dihitung alpa, tidak dipotong, dan tidak masuk jumlah hari kerja. Tombol **Isi libur nasional & cuti bersama 2027** memasukkan daftar resmi SKB 3 Menteri; tahun lain ditambah manual (bisa rentang tanggal) atau lewat impor Excel. Karyawan yang tetap scan di hari libur tercatat hadir.
+- **Izin telat**: karyawan menentukan jam datang paling lambat. Setelah disetujui, datang sampai jam itu tidak dihitung telat dan tidak dipotong; lewat dari itu, telat dihitung dari jam izin. Bisa dimatikan di Pengaturan.
+- **Izin setengah hari**: masuk siang (dihitung dari selesai istirahat) atau pulang siang (boleh sejak mulai istirahat). Karyawan tetap harus scan. Potongan per kali diatur di Pengaturan (bawaan tidak dipotong).
 - Semua potongan otomatis masuk ke **Penggajian** dan slip gaji. Bonus, lembur, tunjangan tambahan, potongan lain, dan kasbon diisi per bulan di Penggajian.
 
 ## Absen online & pengajuan
 
-1. Karyawan mengajukan **WFH / izin / sakit / cuti / dinas** di menu Pengajuan (bisa melampirkan foto/PDF surat dokter).
+1. Karyawan mengajukan **WFH / izin / izin telat / izin setengah hari / sakit / cuti / dinas** di menu Pengajuan (bisa melampirkan foto/PDF surat dokter).
 2. Atasan langsung (atau HRD) menyetujui di menu **Persetujuan**. Penolakan wajib diberi alasan.
 3. Di hari WFH yang disetujui, karyawan bisa **absen online** dengan swafoto + lokasi GPS. Buktinya terlihat di Kehadiran → Log scan.
 4. **Karyawan lapangan / sales outdoor**: centang di Karyawan → Ubah → Kepegawaian. Mereka boleh absen online (swafoto + GPS) setiap hari kerja tanpa pengajuan WFH; catatan lokasi kunjungan ikut tersimpan.
@@ -119,7 +121,7 @@ Menu **Excel** (admin & IT) memakai berkas `.xlsx`:
 - Foto KTP, swafoto, dan lampiran tidak ikut di Excel; untuk itu tetap salin folder `data/`.
 
 ## Aturan hitung
-Scan pertama = masuk. Scan lain sebelum jam istirahat (bawaan 12:00) = aktivitas biasa, dan 12:00–13:00 = istirahat; keduanya tidak pernah dihitung pulang. Scan terakhir sejak 13:00 = pulang (sebelum jam pulang jadwal tercatat pulang awal). Jam istirahat diatur di **Pengaturan → Jam istirahat & scan pulang**. Terlambat bila jam masuk melewati jam jadwal + "dihitung telat jika lewat" (bawaan 4 menit, jadi 08:05 sudah terlambat).
+Scan pertama = masuk. Scan terakhir sejak jam pulang jadwal (bawaan 17:00, Sabtu 16:00) = pulang. Scan lain di antaranya = aktivitas biasa atau istirahat, tidak pernah dihitung pulang; scan sore sebelum jam pulang tetap ditampilkan di keterangan Kehadiran. Jam istirahat (**Pengaturan → Jam istirahat & scan pulang**) dipakai untuk izin setengah hari. Terlambat bila jam masuk melewati jam jadwal + "dihitung telat jika lewat" (bawaan 4 menit, jadi 08:05 sudah terlambat).
 
 ## Struktur
 ```
@@ -127,6 +129,7 @@ server.js             web server, keamanan, rute API
 src/db.js             skema SQLite (data/absensi.db) + migrasi
 src/auth.js           login admin & karyawan, sesi
 src/attendance.js     hitung kehadiran, telat, potongan
+src/permits.js        izin telat & izin setengah hari
 src/holidays.js       hari libur nasional, cuti bersama, libur perusahaan
 src/device.js         daftar mesin, tarik data TCP/IP per mesin
 src/adms.js           terima push ADMS, mesin baru menunggu persetujuan

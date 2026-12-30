@@ -30,7 +30,14 @@
     hadir: 'Tepat waktu', terlambat: 'Terlambat', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti',
     dinas: 'Dinas luar', alpa: 'Tanpa keterangan', belum: 'Belum absen', libur: 'Libur',
   };
-  const REQ_TYPES = { wfh: 'WFH', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti', dinas: 'Dinas luar' };
+  const REQ_TYPES = { wfh: 'WFH', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti', dinas: 'Dinas luar', telat: 'Izin telat', setengah: 'Izin setengah hari' };
+  // Rincian izin sebagian hari ({type, detail}); kosong untuk jenis lain
+  const permitText = (p) => (p?.type === 'telat' ? `datang paling lambat ${p.detail}`
+    : p?.type === 'setengah' ? (p.detail === 'pagi' ? 'masuk siang, setelah istirahat' : 'pulang siang, saat istirahat') : '');
+  const permitFields = (type) => (type === 'telat'
+    ? '<label class="field"><span>Datang paling lambat jam</span><input type="time" name="detail" required value="09:00"></label>'
+    : type === 'setengah' ? `<label class="field"><span>Bagian yang diizinkan</span><select name="detail">
+        <option value="pagi">Pagi: masuk siang setelah istirahat</option><option value="siang">Siang: pulang saat istirahat</option></select></label>` : '');
   const REQ_STATUS = { pending: 'Menunggu', approved: 'Disetujui', rejected: 'Ditolak', cancelled: 'Dibatalkan' };
   const badge = (st) => `<span class="badge b-${st}">${STATUS[st] || st}</span>`;
   const reqBadge = (st) => `<span class="badge r-${st}">${REQ_STATUS[st] || st}</span>`;
@@ -355,7 +362,7 @@
 
   window.App = {
     $, $$, esc, pad, ymd, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
-    STATUS, REQ_TYPES, REQ_STATUS, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile,
+    STATUS, REQ_TYPES, permitText, permitFields, REQ_STATUS, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile,
     state, isAdmin, isHR, isApprover, isEmployee, route, render, go, timers, syncButton, deviceLabel, refreshPill, refreshMe,
     loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch,
   };

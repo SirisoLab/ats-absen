@@ -32,6 +32,7 @@ function workDatesFor(employeeId, from, to) {
   return dateRange(from, to).filter((d) => !off.has(d) && dows.has(new Date(`${d}T00:00:00`).getDay()));
 }
 
-const REQUEST_TYPES = { wfh: 'WFH', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti', dinas: 'Dinas luar' };
+const REQUEST_TYPES = { wfh: 'WFH', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti', dinas: 'Dinas luar',
+  telat: 'Izin telat', setengah: 'Izin setengah hari' };
 
 module.exports = { h, bad, int, dateRange, workDatesFor, REQUEST_TYPES };

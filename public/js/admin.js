@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const { $, $$, esc, pad, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime,
-    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR, loadBranches, branchQ, branchName, branchPicker, bindBranch } = App;
+    STATUS, REQ_TYPES, permitText, permitFields, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR, loadBranches, branchQ, branchName, branchPicker, bindBranch } = App;
 
   // =====================================================================
   // Ringkasan
@@ -168,17 +168,24 @@
     }, 20000));
   });
 
-  function leaveDialog(employeeId, name, date) {
-    return modal({
+  // present = sudah scan: hanya izin sebagian hari yang masuk akal
+  function leaveDialog(employeeId, name, date, present = false) {
+    const dialog = modal({
       title: 'Beri keterangan', desc: `${name} · ${longDate(date)}`,
       body: `
         <label class="field"><span>Jenis</span>
-          <select name="type"><option value="izin">Izin</option><option value="sakit">Sakit</option><option value="cuti">Cuti</option><option value="dinas">Dinas luar</option></select></label>
-        <label class="check-row"><input type="checkbox" name="has_document"> Ada surat (surat dokter / surat keterangan lain)</label>
-        <p class="small muted" style="margin:-6px 0 0">Izin/sakit tanpa surat dikenai potongan harian sesuai master potongan. Cuti & dinas tidak dipotong.</p>
+          <select name="type" id="lv-type">${present ? '' : '<option value="izin">Izin sehari penuh</option><option value="sakit">Sakit</option><option value="cuti">Cuti</option><option value="dinas">Dinas luar</option>'}<option value="telat">Izin telat</option><option value="setengah">Izin setengah hari</option></select></label>
+        <div id="lv-extra" class="stack" style="gap:12px"></div>
         <label class="field"><span>Catatan <span class="hint">(opsional)</span></span><input name="note" maxlength="200" placeholder="mis. surat dokter menyusul"></label>`,
-      onSubmit: async (v) => { await api('/leaves', { method: 'POST', body: { employee_id: employeeId, date, ...v, has_document: v.has_document === 'on' } }); toast('Keterangan disimpan.'); return true; },
+      onSubmit: async (v) => {
+        if (['telat', 'setengah'].includes(v.type)) { await api('/permits', { method: 'POST', body: { employee_id: employeeId, date, ...v } }); toast('Izin disimpan.'); return true; }
+        await api('/leaves', { method: 'POST', body: { employee_id: employeeId, date, ...v, has_document: v.has_document === 'on' } }); toast('Keterangan disimpan.'); return true; },
     });
+    const sel = $('#lv-type');
+    const extra = () => { $('#lv-extra').innerHTML = permitFields(sel.value) || `<label class="check-row"><input type="checkbox" name="has_document"> Ada surat (surat dokter / surat keterangan lain)</label>
+        <p class="small muted" style="margin:-4px 0 0">Izin/sakit tanpa surat dikenai potongan harian sesuai master potongan. Cuti & dinas tidak dipotong.</p>`; };
+    sel.onchange = extra; extra();
+    return dialog;
   }
   App.leaveDialog = leaveDialog;
 
@@ -245,7 +252,7 @@
       const { rows } = await api(`/attendance?date=${date}${branchQ()}`);
       const groups = {
         semua: () => true, hadir: (r) => r.status === 'hadir', terlambat: (r) => r.status === 'terlambat',
-        wfh: (r) => r.wfh, izin: (r) => ['izin', 'sakit', 'cuti', 'dinas'].includes(r.status), belum: (r) => ['belum', 'alpa'].includes(r.status),
+        wfh: (r) => r.wfh, izin: (r) => !!r.permit || ['izin', 'sakit', 'cuti', 'dinas'].includes(r.status), belum: (r) => ['belum', 'alpa'].includes(r.status),
       };
       const labels = { semua: 'Semua', hadir: 'Tepat waktu', terlambat: 'Terlambat', wfh: 'WFH', izin: 'Izin', belum: 'Belum/alpa' };
       const ql = q.toLowerCase();
@@ -263,16 +270,17 @@
             <td class="muted tabular">${r.shift ? `${esc(r.shift.start)}–${esc(r.shift.end)}` : 'Libur'}</td>
             <td class="time-cell ${r.status === 'terlambat' ? 'late' : ''}">${r.in || '<span class="muted">—</span>'}</td>
             <td class="time-cell">${r.out || '<span class="muted">—</span>'}</td>
-            <td>${badge(r.status)}${r.wfh ? ' <span class="badge b-online">WFH</span>' : r.online ? ' <span class="badge b-online">Online</span>' : ''}</td>
-            <td class="muted small">${[r.holiday ? esc(r.holiday) : '', r.status === 'terlambat' ? `Telat ${r.late_min} menit` : '', r.early_min ? `Pulang ${r.early_min} mnt lebih awal` : '',
+            <td>${badge(r.status)}${r.wfh ? ' <span class="badge b-online">WFH</span>' : r.online ? ' <span class="badge b-online">Online</span>' : ''}${r.permit ? ` <span class="badge b-izin">${REQ_TYPES[r.permit.type]}</span>` : ''}</td>
+            <td class="muted small">${[r.holiday ? esc(r.holiday) : '', r.status === 'terlambat' ? `Telat ${r.late_min} menit` : '', r.permit ? esc(permitText(r.permit)) : '', r.last_scan ? `Scan terakhir ${r.last_scan}, belum jam pulang` : '',
               r.leave ? (r.leave.has_document ? 'Ada surat' : 'Tanpa surat') : '', r.leave?.note ? esc(r.leave.note) : '', r.deduct_reason && !r.leave ? r.deduct_reason : ''].filter(Boolean).join(' · ')}</td>
             ${isHR() ? `<td class="num ${cut ? 'neg' : 'muted'}">${cut ? `−${rp(cut)}` : '—'}</td>` : ''}
-            <td class="num">${r.leave ? `<button class="btn btn-sm" data-unleave="${r.leave.id}">Hapus ket.</button>` : (!r.in && r.status !== 'libur') ? `<button class="btn btn-sm" data-leave="${r.employee_id}" data-name="${esc(r.name)}">Beri ket.</button>` : ''}</td>
+            <td class="num">${r.leave ? `<button class="btn btn-sm" data-unleave="${r.leave.id}">Hapus ket.</button>` : r.permit ? `<button class="btn btn-sm" data-unpermit="${r.permit.id}">Hapus izin</button>` : r.shift ? `<button class="btn btn-sm" data-leave="${r.employee_id}" data-name="${esc(r.name)}" data-present="${r.in ? 1 : ''}">${r.in ? 'Beri izin' : 'Beri ket.'}</button>` : ''}</td>
           </tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Tidak ada yang cocok dengan filter.</div>'}`;
       $$('[data-status]', box).forEach((b) => b.onclick = () => setP({ status: b.dataset.status }));
       const qi = $('#q', box);
       if (qi) { let t; qi.oninput = () => { clearTimeout(t); t = setTimeout(() => setP({ q: qi.value.trim() }), 300); }; if (q) { qi.focus(); qi.setSelectionRange(q.length, q.length); } }
-      $$('[data-leave]', box).forEach((b) => b.onclick = () => leaveDialog(+b.dataset.leave, b.dataset.name, date).then((ok) => ok && render()));
+      $$('[data-leave]', box).forEach((b) => b.onclick = () => leaveDialog(+b.dataset.leave, b.dataset.name, date, !!b.dataset.present).then((ok) => ok && render()));
+      $$('[data-unpermit]', box).forEach((b) => b.onclick = async () => { await api(`/permits/${b.dataset.unpermit}`, { method: 'DELETE' }); toast('Izin dihapus.'); render(); });
       $$('[data-unleave]', box).forEach((b) => b.onclick = async () => { await api(`/leaves/${b.dataset.unleave}`, { method: 'DELETE' }); toast('Keterangan dihapus.'); render(); });
     }
     $$('[data-tab]', box).forEach((b) => b.onclick = () => setP({ tab: b.dataset.tab, status: 'semua' }));
@@ -368,7 +376,7 @@
     const { rows } = await api(`/report?month=${month}${branchQ()}`);
     const setP = (o) => go('laporan', { month, view, ...o });
     const days = rows[0]?.days || [];
-    const tot = rows.reduce((a, r) => { a.h += r.hadir_kerja; a.w += r.workdays; a.t += r.terlambat; a.a += r.alpa; a.c += r.late_deduction + r.absent_deduction + r.nodoc_deduction; return a; }, { h: 0, w: 0, t: 0, a: 0, c: 0 });
+    const tot = rows.reduce((a, r) => { a.h += r.hadir_kerja; a.w += r.workdays; a.t += r.terlambat; a.a += r.alpa; a.c += r.late_deduction + r.absent_deduction + r.nodoc_deduction + r.half_deduction; return a; }, { h: 0, w: 0, t: 0, a: 0, c: 0 });
 
     el.innerHTML = `
       <div class="page-head">
@@ -403,7 +411,7 @@
             ${isHR() ? `<td class="num ${r.late_deduction ? 'neg' : 'muted'}">${r.late_deduction ? rp(r.late_deduction) : '—'}</td>` : ''}
             <td class="num">${r.izin + r.dinas}</td><td class="num">${r.sakit}</td><td class="num">${r.cuti}</td>
             <td class="num" style="${r.alpa ? 'color:var(--absent);font-weight:600' : ''}">${r.alpa}</td>
-            ${isHR() ? `<td class="num ${r.absent_deduction + r.nodoc_deduction ? 'neg' : 'muted'}">${r.absent_deduction + r.nodoc_deduction ? rp(r.absent_deduction + r.nodoc_deduction) : '—'}</td>` : ''}
+            ${isHR() ? `<td class="num ${r.absent_deduction + r.nodoc_deduction + r.half_deduction ? 'neg' : 'muted'}">${r.absent_deduction + r.nodoc_deduction + r.half_deduction ? rp(r.absent_deduction + r.nodoc_deduction + r.half_deduction) : '—'}</td>` : ''}
             <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1;margin:0"><i style="width:${p}%;background:${p >= 90 ? 'var(--ok)' : p >= 75 ? 'var(--late)' : 'var(--absent)'}"></i></div><span class="small tabular" style="width:34px;text-align:right">${p}%</span></div></td>
           </tr>`; }).join('')}</tbody></table></div>` : `
         <div class="table-wrap"><table class="mgrid">
