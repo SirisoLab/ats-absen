@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const { $, $$, esc, pad, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime,
-    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR, loadBranches, branchQ, branchName, branchPicker, bindBranch } = App;
+    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR, loadBranches, branchQ, branchName, branchPicker, bindBranch, fingerprint } = App;
 
   // =====================================================================
   // Ringkasan
@@ -49,12 +49,14 @@
     const faces = (list) => `<span class="faces">${list.slice(0, 3).map((r) => `<i title="${esc(r.name)}">${esc(initials(r.name))}</i>`).join('')}${list.length > 3 ? `<i class="more">+${list.length - 3}</i>` : ''}</span>`;
     const names = (list) => list.slice(0, 2).map((r) => r.name.split(' ')[0]).join(', ') + (list.length > 2 ? ` +${list.length - 2}` : '');
 
+    const lastScan = d.checkedIn.flatMap((r) => [[r.in, r.name, 'masuk'], ...(r.out ? [[r.out, r.name, 'pulang']] : [])]).sort((a, b) => (a[0] < b[0] ? 1 : -1))[0];
+    const clockNow = () => { const n = new Date(); return `${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`; };
     el.innerHTML = `
       <section class="hero">
         <div>
-          <h1>${greet}, ${esc(App.state.me.user.name)}</h1>
+          <span class="eyebrow">${esc(longDate(d.date))}${sh ? ` · ${sh.start}–${sh.end}` : d.holiday ? ` · libur: ${esc(d.holiday)}` : ' · hari libur'}</span>
+          <h1><span class="greet">${greet},</span><br><span class="grad">${esc(App.state.me.user.name)}</span></h1>
           <p class="sub">
-            <span>${esc(longDate(d.date))}${sh ? ` · jam kerja ${sh.start}–${sh.end}` : d.holiday ? ` · libur: ${esc(d.holiday)}` : ' · hari libur'}</span>
             <span class="device-pill"><span class="dot ${devL.cls}"></span>${esc(devL.text)}</span>
             <button class="btn btn-sm" id="sync">${ICON.sync}Tarik data mesin</button>${branchPicker()}
           </p>
@@ -62,11 +64,16 @@
             ${dist.map(([label, n, cls]) => `<div class="dist-item" style="flex:${Math.max(pct(n), 10)} 1 0"><span>${label}</span><div class="dist-pill ${cls}" title="${n} orang">${pct(n)}%</div></div>`).join('')}
           </div>
         </div>
-        <div class="bignums">
-          <div class="bignum"><b>${d.total}</b><span>${ICON.users}Dijadwalkan</span></div>
-          <div class="bignum"><b>${present}</b><span>${ICON.check}Hadir</span></div>
-          <div class="bignum"><b>${d.wfhToday}</b><span>${ICON.home}WFH</span></div>
-        </div>
+        <aside class="card live-panel">
+          <div class="live-top"><span class="live-badge">Live</span><b id="live-clock">${clockNow()}</b></div>
+          <div class="live-fp">${fingerprint('hfp')}</div>
+          <div class="live-last">${lastScan ? `Scan terakhir <b>${esc(lastScan[1].split(' ')[0])}</b> · ${lastScan[2]} ${esc(lastScan[0])}` : 'Menunggu scan pertama hari ini'}</div>
+          <div class="bignums">
+            <div class="bignum"><b>${d.total}</b><span>${ICON.users}Dijadwalkan</span></div>
+            <div class="bignum"><b>${present}</b><span>${ICON.check}Hadir</span></div>
+            <div class="bignum"><b>${d.wfhToday}</b><span>${ICON.home}WFH</span></div>
+          </div>
+        </aside>
       </section>
 
       <div class="dash">
@@ -161,6 +168,7 @@
     $('#sync', el).onclick = (e) => syncButton(e.currentTarget, render);
     bindBranch(el);
     $$('[data-leave]', el).forEach((b) => b.onclick = () => leaveDialog(+b.dataset.leave, b.dataset.name, d.date).then((ok) => ok && render()));
+    timers.push(setInterval(() => { const c = $('#live-clock'); if (c) c.textContent = clockNow(); }, 1000));
     timers.push(setInterval(() => {
       const s = ringState(); const arc = $('#ring-arc'); if (!arc) return;
       arc.setAttribute('stroke-dashoffset', C * (1 - s.p));

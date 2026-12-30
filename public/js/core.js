@@ -335,6 +335,27 @@
     window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
   }
 
+  // ---------- Sidik jari beranimasi (hero & login) ----------
+  function fingerprint(id) {
+    const cx = 60, cy = 64;
+    const rings = [[5, 190, 530], [11, 165, 385], [11, 405, 470], [17, 158, 330], [17, 350, 500], [23, 150, 300], [23, 318, 468],
+      [29, 146, 392], [35, 142, 250], [35, 268, 400], [41, 150, 392], [47, 160, 300], [47, 316, 382], [53, 174, 366]];
+    const pt = (r, a) => { const t = (a * Math.PI) / 180; return `${(cx + r * Math.cos(t)).toFixed(2)} ${(cy + r * 1.1 * Math.sin(t)).toFixed(2)}`; };
+    const paths = rings.map(([r, a1, a2]) => `<path d="M${pt(r, a1)} A${r} ${(r * 1.1).toFixed(2)} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${pt(r, a2)}"/>`).join('');
+    return `<svg class="fp" viewBox="0 0 120 124" aria-hidden="true"><defs>
+      <linearGradient id="${id}-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5a76"/><stop offset="1" stop-color="#b10f2e"/></linearGradient>
+      <linearGradient id="${id}-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      <mask id="${id}-m" maskUnits="userSpaceOnUse" x="-10" y="-20" width="140" height="170"><rect class="fp-band" x="-10" y="-16" width="140" height="32" fill="url(#${id}-b)"/></mask></defs>
+      <g class="fp-base" stroke="url(#${id}-g)">${paths}</g><g class="fp-glow" mask="url(#${id}-m)">${paths}</g>
+      <rect class="fp-line" x="4" y="-0.8" width="112" height="1.6" rx="0.8"/></svg>`;
+  }
+  // Sorot cahaya kartu mengikuti kursor
+  document.addEventListener('pointermove', (e) => {
+    const c = e.target.closest?.('.card'); if (!c) return;
+    const r = c.getBoundingClientRect();
+    c.style.setProperty('--mx', `${e.clientX - r.left}px`); c.style.setProperty('--my', `${e.clientY - r.top}px`);
+  }, { passive: true });
+
   // ---------- Mulai ----------
   async function boot() {
     try {
@@ -351,12 +372,12 @@
     render();
   }
   setInterval(() => { if (!$('#app').hidden) { refreshPill(); refreshMe(); } }, 60000);
-  document.addEventListener('DOMContentLoaded', () => { syncInstallButtons(); boot(); });
+  document.addEventListener('DOMContentLoaded', () => { const lf = $('#login-fp'); if (lf) lf.innerHTML = fingerprint('lfp'); syncInstallButtons(); boot(); });
 
   window.App = {
     $, $$, esc, pad, ymd, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
     STATUS, REQ_TYPES, REQ_STATUS, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile,
     state, isAdmin, isHR, isApprover, isEmployee, route, render, go, timers, syncButton, deviceLabel, refreshPill, refreshMe,
-    loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch,
+    loadBranches, branchOn, branchValue, branchQ, branchName, branchPicker, bindBranch, fingerprint,
   };
 })();
