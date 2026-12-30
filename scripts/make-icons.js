@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-const NAVY = [29, 61, 120], BLUE = [77, 134, 238], WHITE = [255, 255, 255], BG = [238, 243, 251];
+const NAVY = [143, 29, 33], BLUE = [231, 90, 90], WHITE = [255, 255, 255], BG = [253, 241, 239];
 
 function crc32(buf) {
   let c, crc = 0xffffffff;

@@ -58,7 +58,7 @@
       <div class="self-grid">
         <section class="card clock-card">
           <div class="ring big"><svg viewBox="0 0 208 208">
-            <circle cx="104" cy="104" r="${R}" stroke="#d6deea" stroke-width="8" stroke-dasharray="1.2 5" fill="none"/>
+            <circle cx="104" cy="104" r="${R}" stroke="#eadcda" stroke-width="8" stroke-dasharray="1.2 5" fill="none"/>
             <circle id="ring-arc" cx="104" cy="104" r="${R}" stroke="var(--blue)" stroke-width="12" stroke-linecap="round" fill="none" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - rs.p)}" style="transition:stroke-dashoffset .6s"/></svg>
             <div class="center"><b id="ring-time">${rs.time}</b><span id="ring-label">${rs.label}</span></div>
           </div>

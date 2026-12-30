@@ -35,8 +35,8 @@
     const rs = ringState();
 
     const M = d.month;
-    const segs = [['Tepat waktu', M.ontime, 'var(--navy)'], ['Terlambat', M.terlambat, 'var(--blue)'],
-      ['Izin/sakit/cuti', M.leave, 'var(--blue-2)'], ['Alpa', M.alpa, '#b9c4d8']];
+    const segs = [['Tepat waktu', M.ontime, 'var(--navy)'], ['Terlambat', M.terlambat, 'var(--late)'],
+      ['Izin/sakit/cuti', M.leave, 'var(--blue-2)'], ['Alpa', M.alpa, '#cdbfbd']];
     const segTotal = segs.reduce((n, s) => n + s[1], 0) || 1;
 
     const byHour = new Map();
@@ -90,7 +90,7 @@
         <section class="card a-clock">
           <div class="card-head"><h2>Jam kerja</h2><a class="round-link" href="#/pengaturan" title="Atur jadwal">${ICON.arrow}</a></div>
           <div class="clock-wrap"><div class="ring">
-            <svg viewBox="0 0 168 168"><circle cx="84" cy="84" r="${R}" stroke="#d6deea" stroke-width="8" stroke-dasharray="1.2 4.6" fill="none"/>
+            <svg viewBox="0 0 168 168"><circle cx="84" cy="84" r="${R}" stroke="#eadcda" stroke-width="8" stroke-dasharray="1.2 4.6" fill="none"/>
               <circle id="ring-arc" cx="84" cy="84" r="${R}" stroke="var(--blue)" stroke-width="11" stroke-linecap="round" fill="none" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - rs.p)}" style="transition:stroke-dashoffset .6s"/></svg>
             <div class="center"><b id="ring-time">${rs.time}</b><span id="ring-label">${rs.label}</span></div>
           </div></div>
@@ -390,7 +390,7 @@
       <section class="card">
         <div class="toolbar">
           <div class="seg"><button data-view="ringkas" class="${view === 'ringkas' ? 'on' : ''}">Ringkasan</button><button data-view="kalender" class="${view === 'kalender' ? 'on' : ''}">Kalender</button></div>
-          ${view === 'kalender' ? `<div class="legend" style="margin-left:auto"><span><i style="background:var(--blue)"></i>Tepat waktu</span><span><i style="background:var(--late)"></i>Terlambat</span>
+          ${view === 'kalender' ? `<div class="legend" style="margin-left:auto"><span><i style="background:var(--ok)"></i>Tepat waktu</span><span><i style="background:var(--late)"></i>Terlambat</span>
             <span><i style="background:var(--leave-soft);outline:1px solid var(--leave)"></i>Izin/sakit/cuti</span><span><i style="background:var(--absent-soft);outline:1px solid var(--absent)"></i>Alpa</span></div>` : ''}
         </div>
         ${!rows.length ? '<div class="empty">Belum ada karyawan.</div>' : view === 'ringkas' ? `
@@ -404,7 +404,7 @@
             <td class="num">${r.izin + r.dinas}</td><td class="num">${r.sakit}</td><td class="num">${r.cuti}</td>
             <td class="num" style="${r.alpa ? 'color:var(--absent);font-weight:600' : ''}">${r.alpa}</td>
             ${isHR() ? `<td class="num ${r.absent_deduction + r.nodoc_deduction ? 'neg' : 'muted'}">${r.absent_deduction + r.nodoc_deduction ? rp(r.absent_deduction + r.nodoc_deduction) : '—'}</td>` : ''}
-            <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1;margin:0"><i style="width:${p}%;background:${p >= 90 ? 'var(--blue)' : p >= 75 ? 'var(--late)' : 'var(--absent)'}"></i></div><span class="small tabular" style="width:34px;text-align:right">${p}%</span></div></td>
+            <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1;margin:0"><i style="width:${p}%;background:${p >= 90 ? 'var(--ok)' : p >= 75 ? 'var(--late)' : 'var(--absent)'}"></i></div><span class="small tabular" style="width:34px;text-align:right">${p}%</span></div></td>
           </tr>`; }).join('')}</tbody></table></div>` : `
         <div class="table-wrap"><table class="mgrid">
           <thead><tr><th>Karyawan</th>${days.map((d) => { const w = new Date(`${d.date}T00:00:00`).getDay(); return `<th class="d" style="${w === 0 ? 'color:var(--absent)' : ''}">${+d.date.slice(8)}</th>`; }).join('')}</tr></thead>
