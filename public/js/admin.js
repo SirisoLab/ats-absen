@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const { $, $$, esc, pad, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime,
-    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin } = App;
+    STATUS, badge, ICON, api, toast, busy, modal, route, render, go, timers, syncButton, deviceLabel, refreshPill, isAdmin, isHR } = App;
 
   // =====================================================================
   // Ringkasan
@@ -107,7 +107,7 @@
           </div>
           <div class="comp-legend">
             ${segs.map(([label, n, c]) => `<div><i style="background:${c}"></i>${label}<b>${n}</b></div>`).join('')}
-            <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px;margin-top:2px">Potongan telat<b>${rp(M.late_deduction)}</b></div>
+            ${isHR() ? `<div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px;margin-top:2px">Potongan telat<b>${rp(M.late_deduction)}</b></div>` : ''}
           </div>
         </section>
 
@@ -127,7 +127,7 @@
           <details><summary>Terlambat hari ini <span class="muted" style="margin-left:6px;margin-right:auto">${d.terlambat}</span>${ICON.chev}</summary>
             <div class="acc-body">${d.late.length ? d.late.map((r) => `<div class="device-row" style="padding:5px 0"><span class="avatar">${esc(initials(r.name))}</span>
               <div style="flex:1"><b style="font-size:13.5px">${esc(r.name)}</b><span>Masuk ${esc(r.in)} · +${r.late_min} mnt</span></div>
-              <span class="badge b-terlambat">−${rp(r.late_deduction)}</span></div>`).join('') : '<span class="muted small">Tidak ada yang terlambat.</span>'}</div>
+              ${isHR() ? `<span class="badge b-terlambat">−${rp(r.late_deduction)}</span>` : ''}</div>`).join('') : '<span class="muted small">Tidak ada yang terlambat.</span>'}</div>
           </details>
         </section>
 
@@ -248,7 +248,7 @@
           <input type="search" id="q" placeholder="Cari nama, ID, departemen" value="${esc(q)}" style="margin-left:auto">
         </div>
         ${rows.length === 0 ? '<div class="empty">Belum ada karyawan. <a href="#/karyawan">Tambah karyawan</a>.</div>' : list.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Karyawan</th><th>Jadwal</th><th>Masuk</th><th>Pulang</th><th>Status</th><th>Keterangan</th><th class="num">Potongan</th><th></th></tr></thead>
+          <thead><tr><th>Karyawan</th><th>Jadwal</th><th>Masuk</th><th>Pulang</th><th>Status</th><th>Keterangan</th>${isHR() ? '<th class="num">Potongan</th>' : ''}<th></th></tr></thead>
           <tbody>${list.map((r) => { const cut = r.late_deduction + r.day_deduction; return `<tr>
             <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc(r.department || '—')} · ID ${esc(r.pin)}</span></div></div></td>
             <td class="muted tabular">${r.shift ? `${esc(r.shift.start)}–${esc(r.shift.end)}` : 'Libur'}</td>
@@ -257,7 +257,7 @@
             <td>${badge(r.status)}${r.wfh ? ' <span class="badge b-online">WFH</span>' : r.online ? ' <span class="badge b-online">Online</span>' : ''}</td>
             <td class="muted small">${[r.status === 'terlambat' ? `Telat ${r.late_min} menit` : '', r.early_min ? `Pulang ${r.early_min} mnt lebih awal` : '',
               r.leave ? (r.leave.has_document ? 'Ada surat' : 'Tanpa surat') : '', r.leave?.note ? esc(r.leave.note) : '', r.deduct_reason && !r.leave ? r.deduct_reason : ''].filter(Boolean).join(' · ')}</td>
-            <td class="num ${cut ? 'neg' : 'muted'}">${cut ? `−${rp(cut)}` : '—'}</td>
+            ${isHR() ? `<td class="num ${cut ? 'neg' : 'muted'}">${cut ? `−${rp(cut)}` : '—'}</td>` : ''}
             <td class="num">${r.leave ? `<button class="btn btn-sm" data-unleave="${r.leave.id}">Hapus ket.</button>` : (!r.in && r.status !== 'libur') ? `<button class="btn btn-sm" data-leave="${r.employee_id}" data-name="${esc(r.name)}">Beri ket.</button>` : ''}</td>
           </tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Tidak ada yang cocok dengan filter.</div>'}`;
       $$('[data-status]', box).forEach((b) => b.onclick = () => setP({ status: b.dataset.status }));
@@ -367,14 +367,15 @@
           <button class="btn" id="prev">${ICON.left}</button>
           <input type="month" id="month" value="${month}">
           <button class="btn" id="next" ${month >= todayStr().slice(0, 7) ? 'disabled' : ''}>${ICON.right}</button>
-          <a class="btn btn-primary" href="/api/report.csv?month=${month}">${ICON.down}Unduh Excel (CSV)</a>
+          <a class="btn btn-primary" href="/api/excel/export/rekap?month=${month}">${ICON.down}Unduh Excel</a>
         </div>
       </div>
       <section class="stats">
         <div class="stat"><div class="stat-label">Tingkat kehadiran</div><div class="stat-value">${tot.w ? Math.round((tot.h / tot.w) * 100) : 0}<small>%</small></div></div>
         <div class="stat"><div class="stat-label">Keterlambatan</div><div class="stat-value">${tot.t}<small>kali</small></div></div>
         <div class="stat"><div class="stat-label">Tanpa keterangan</div><div class="stat-value">${tot.a}<small>kali</small></div></div>
-        <div class="stat"><div class="stat-label">Total potongan</div><div class="stat-value money">${rp(tot.c)}</div></div>
+        ${isHR() ? `<div class="stat"><div class="stat-label">Total potongan</div><div class="stat-value money">${rp(tot.c)}</div></div>`
+          : `<div class="stat"><div class="stat-label">Izin, sakit & cuti</div><div class="stat-value">${rows.reduce((n, r) => n + r.izin + r.sakit + r.cuti + r.dinas, 0)}<small>hari</small></div></div>`}
       </section>
       <section class="card">
         <div class="toolbar">
@@ -384,15 +385,15 @@
         </div>
         ${!rows.length ? '<div class="empty">Belum ada karyawan.</div>' : view === 'ringkas' ? `
         <div class="table-wrap"><table>
-          <thead><tr><th>Karyawan</th><th class="num">Hari kerja</th><th class="num">Hadir</th><th class="num">WFH</th><th class="num">Terlambat</th><th class="num">Potongan telat</th><th class="num">Izin</th><th class="num">Sakit</th><th class="num">Cuti</th><th class="num">Alpa</th><th class="num">Potongan absen</th><th style="width:130px">Kehadiran</th></tr></thead>
+          <thead><tr><th>Karyawan</th><th class="num">Hari kerja</th><th class="num">Hadir</th><th class="num">WFH</th><th class="num">Terlambat</th>${isHR() ? '<th class="num">Potongan telat</th>' : ''}<th class="num">Izin</th><th class="num">Sakit</th><th class="num">Cuti</th><th class="num">Alpa</th>${isHR() ? '<th class="num">Potongan absen</th>' : ''}<th style="width:130px">Kehadiran</th></tr></thead>
           <tbody>${rows.map((r) => { const p = r.workdays ? Math.round((r.hadir / r.workdays) * 100) : 0; return `<tr>
             <td><div class="person"><span class="avatar">${esc(initials(r.name))}</span><div><b>${esc(r.name)}</b><span>${esc(r.department || '—')}</span></div></div></td>
             <td class="num">${r.workdays}</td><td class="num">${r.hadir}</td><td class="num">${r.wfh || '—'}</td>
             <td class="num" style="${r.terlambat ? 'color:var(--late)' : ''}">${r.terlambat}${r.late_min ? ` <span class="muted small">(${r.late_min}m)</span>` : ''}</td>
-            <td class="num ${r.late_deduction ? 'neg' : 'muted'}">${r.late_deduction ? rp(r.late_deduction) : '—'}</td>
+            ${isHR() ? `<td class="num ${r.late_deduction ? 'neg' : 'muted'}">${r.late_deduction ? rp(r.late_deduction) : '—'}</td>` : ''}
             <td class="num">${r.izin + r.dinas}</td><td class="num">${r.sakit}</td><td class="num">${r.cuti}</td>
             <td class="num" style="${r.alpa ? 'color:var(--absent);font-weight:600' : ''}">${r.alpa}</td>
-            <td class="num ${r.absent_deduction + r.nodoc_deduction ? 'neg' : 'muted'}">${r.absent_deduction + r.nodoc_deduction ? rp(r.absent_deduction + r.nodoc_deduction) : '—'}</td>
+            ${isHR() ? `<td class="num ${r.absent_deduction + r.nodoc_deduction ? 'neg' : 'muted'}">${r.absent_deduction + r.nodoc_deduction ? rp(r.absent_deduction + r.nodoc_deduction) : '—'}</td>` : ''}
             <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="flex:1;margin:0"><i style="width:${p}%;background:${p >= 90 ? 'var(--blue)' : p >= 75 ? 'var(--late)' : 'var(--absent)'}"></i></div><span class="small tabular" style="width:34px;text-align:right">${p}%</span></div></td>
           </tr>`; }).join('')}</tbody></table></div>` : `
         <div class="table-wrap"><table class="mgrid">

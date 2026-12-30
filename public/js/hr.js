@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   const { $, $$, esc, todayStr, longDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
-    REQ_TYPES, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, refreshMe } = App;
+    REQ_TYPES, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile, route, render, go, isAdmin, isHR, refreshMe } = App;
+  const ROLE = { karyawan: 'Karyawan', atasan: 'Atasan', admin: 'Admin HRD', it: 'IT' };
 
   const avatar = (photoId, name, cls = '') => photoId
     ? `<img class="avatar ${cls}" src="/api/files/${photoId}" alt="">`
@@ -15,7 +16,7 @@
   route('karyawan', async (el) => {
     const [{ rows }, { rows: unknown }, settings] = await Promise.all([api('/employees'), api('/employees-unknown-pins'), api('/settings')]);
     const active = rows.filter((r) => r.active).length;
-    const ROLE = { karyawan: 'Karyawan', atasan: 'Atasan', admin: 'Admin HRD' };
+    const hr = isHR();
     el.innerHTML = `
       <div class="page-head">
         <div><h1>Karyawan</h1><p>${active} aktif${rows.length - active ? ` · ${rows.length - active} nonaktif` : ''}</p></div>
@@ -30,17 +31,17 @@
           <div class="who"><b>ID ${esc(u.pin)}</b><span>${u.scans} scan · terakhir ${esc(relTime(u.last_scan))}</span></div>
           <a class="btn btn-sm" href="#/karyawan-edit?pin=${encodeURIComponent(u.pin)}">Daftarkan</a></li>`).join('')}</ul></section>` : ''}
       <section class="card">
-        <div class="toolbar"><input type="search" id="q" placeholder="Cari nama, ID, NIK, departemen"></div>
+        <div class="toolbar"><input type="search" id="q" placeholder="Cari nama, ID, ${hr ? 'NIK, ' : ''}departemen"></div>
         ${rows.length ? `<div class="table-wrap"><table>
-          <thead><tr><th>Nama</th><th>ID</th><th>NIK</th><th>Departemen</th><th>Atasan</th><th>Akses</th><th class="num">Gaji pokok</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Nama</th><th>ID</th>${hr ? '<th>NIK</th>' : ''}<th>Departemen</th><th>Atasan</th><th>Akses</th>${hr ? '<th class="num">Gaji pokok</th>' : ''}<th>Status</th><th></th></tr></thead>
           <tbody>${rows.map((r) => `<tr data-row="${esc([r.name, r.pin, r.nik, r.department, r.position].join(' ').toLowerCase())}">
             <td><div class="person">${avatar(r.photo_id, r.name)}<div><b>${esc(r.name)}${r.field_work ? ' <span class="type-pill t-field">Lapangan</span>' : ''}</b><span>${esc(r.position || '—')}</span></div></div></td>
             <td class="tabular">${esc(r.pin)}</td>
-            <td class="tabular muted">${esc(r.nik || '—')}</td>
+            ${hr ? `<td class="tabular muted">${esc(r.nik || '—')}</td>` : ''}
             <td>${esc(r.department || '—')}</td>
             <td class="muted">${esc(r.supervisor_name || '—')}</td>
             <td>${ROLE[r.role] || r.role}${r.has_password ? '' : ' <span class="muted small">· belum ada akun</span>'}</td>
-            <td class="num">${r.salary_basic ? rp(r.salary_basic) : '<span class="muted">—</span>'}</td>
+            ${hr ? `<td class="num">${r.salary_basic ? rp(r.salary_basic) : '<span class="muted">—</span>'}</td>` : ''}
             <td>${r.active ? '<span class="badge b-hadir">Aktif</span>' : '<span class="badge b-belum">Nonaktif</span>'}</td>
             <td class="num"><a class="btn btn-sm" href="#/karyawan-edit?id=${r.id}">Ubah</a></td>
           </tr>`).join('')}</tbody></table></div>`
@@ -63,6 +64,8 @@
       api('/shifts'), api('/employees'), id ? api(`/employees/${id}`) : Promise.resolve({ employee: { pin: params.get('pin') || '', active: 1, role: 'karyawan', employment_status: 'tetap' } }),
     ]);
     const e = data.employee;
+    const hr = isHR(); // IT: tanpa data pribadi, dokumen KTP, rekening, BPJS, dan gaji
+    const lockedAdmin = !hr && e.role === 'admin';
     const sel = (v, opts) => opts.map(([k, l]) => `<option value="${esc(k)}" ${String(v ?? '') === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('');
     const inp = (name, label, opt = {}) => `<label class="field ${opt.full ? 'full' : ''}"><span>${label}${opt.hint ? ` <span class="hint">${opt.hint}</span>` : ''}</span>
       <input name="${name}" value="${esc(e[name] ?? '')}" ${opt.type ? `type="${opt.type}"` : ''} ${opt.req ? 'required' : ''} ${opt.attrs || ''}></label>`;
@@ -78,9 +81,16 @@
     el.innerHTML = `
       <div class="page-head">
         <div><a class="back-link" href="#/karyawan">${ICON.left}Karyawan</a><h1>${id ? esc(e.name) : 'Karyawan baru'}</h1><p>${id ? `ID ${esc(e.pin)} · ${esc(e.position || '')}` : 'Lengkapi data pribadi, kepegawaian, akun, dan gaji.'}</p></div>
-        <div class="actions">${id ? `<button class="btn btn-danger" id="del">${ICON.trash}Hapus</button>` : ''}<button class="btn btn-primary" id="save-top">Simpan</button></div>
+        <div class="actions">${lockedAdmin ? '' : `${id ? `<button class="btn btn-danger" id="del">${ICON.trash}Hapus</button>` : ''}<button class="btn btn-primary" id="save-top">Simpan</button>`}</div>
       </div>
+      ${!hr ? `<div class="notice-inline">${lockedAdmin ? 'Akun admin HRD hanya bisa diubah oleh admin HRD.' : 'Akses IT: data pribadi (NIK, KTP, alamat, HP), rekening, BPJS/NPWP, dan gaji tidak ditampilkan dan tidak ikut berubah saat disimpan.'}</div>` : ''}
       <form id="emp" class="emp-form">
+        ${!hr ? `<section class="card"><div class="card-head"><h2>Identitas</h2></div><div class="card-body form-grid g3">
+          ${inp('name', 'Nama lengkap', { req: true })}
+          ${inp('email', 'Email', { type: 'email' })}
+          <span></span>
+          <div class="doc-grid" style="grid-column:1/-1">${docBox('photo', 'Foto profil', 'Foto wajah jelas, latar polos.')}</div>
+        </div></section>` : `
         <section class="card"><div class="card-head"><h2>Data pribadi</h2></div><div class="card-body form-grid g3">
           ${inp('name', 'Nama lengkap', { req: true, full: true })}
           ${inp('nik', 'NIK KTP', { hint: '16 digit', attrs: 'inputmode="numeric" maxlength="16" pattern="\\d{16}"' })}
@@ -101,7 +111,7 @@
           <div class="card-body doc-grid">
             ${docBox('photo', 'Foto profil', 'Foto wajah jelas, latar polos.')}
             ${docBox('ktp', 'Foto KTP', 'Seluruh kartu terlihat & terbaca.')}
-          </div></section>
+          </div></section>`}
 
         <section class="card"><div class="card-head"><h2>Kepegawaian</h2></div><div class="card-body form-grid g3">
           ${inp('pin', 'ID karyawan / ID mesin', { req: true, hint: 'sama dengan No. ID di AF-201' })}
@@ -112,22 +122,23 @@
           <label class="field"><span>Jadwal kerja</span><select name="shift_id">${sel(e.shift_id || shifts[0]?.id, shifts.map((s) => [s.id, s.name]))}</select></label>
           <label class="field"><span>Atasan langsung <span class="hint">menyetujui izin/WFH</span></span>
             <select name="supervisor_id">${sel(e.supervisor_id, [['', '— Tidak ada (disetujui HRD) —'], ...all.filter((x) => x.id !== e.id && x.active).map((x) => [x.id, `${x.name}${x.position ? ` · ${x.position}` : ''}`])])}</select></label>
-          ${inp('npwp', 'NPWP')}
+          ${hr ? `${inp('npwp', 'NPWP')}
           ${inp('bpjs_kes', 'No. BPJS Kesehatan')}
-          ${inp('bpjs_tk', 'No. BPJS Ketenagakerjaan')}
+          ${inp('bpjs_tk', 'No. BPJS Ketenagakerjaan')}` : ''}
           <label class="field full check-row"><input type="checkbox" name="field_work" ${e.field_work ? 'checked' : ''}> Karyawan lapangan / sales outdoor <span class="muted small">— boleh absen online dengan swafoto + GPS setiap hari kerja, tanpa pengajuan WFH</span></label>
           <label class="field full check-row"><input type="checkbox" name="active" ${e.active ? 'checked' : ''}> Karyawan aktif</label>
           <datalist id="depts">${[...new Set(all.map((r) => r.department).filter(Boolean))].map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
         </div></section>
 
         <section class="card"><div class="card-head"><h2>Akun aplikasi</h2></div><div class="card-body form-grid g3">
-          <label class="field"><span>Hak akses</span><select name="role">${sel(e.role, [['karyawan', 'Karyawan'], ['atasan', 'Atasan (bisa menyetujui bawahan)'], ['admin', 'Admin HRD (akses penuh)']])}</select></label>
+          <label class="field"><span>Hak akses</span><select name="role">${sel(e.role, [['karyawan', 'Karyawan'], ['atasan', 'Atasan (bisa menyetujui bawahan)'],
+            ...(hr || lockedAdmin ? [['admin', 'Admin HRD (akses penuh)']] : []), ['it', 'IT (semua menu, tanpa data pribadi & gaji)']])}</select></label>
           <label class="field"><span>${e.has_password ? 'Ganti kata sandi' : 'Kata sandi awal'} <span class="hint">min. 8 karakter${e.has_password ? ', kosongkan jika tidak diganti' : ''}</span></span>
             <input name="password" type="text" autocomplete="new-password" minlength="8" placeholder="${e.has_password ? '••••••••' : 'Buat kata sandi'}"></label>
           <div class="field"><span>Masuk dengan</span><p class="small muted" style="margin:6px 0 0">ID karyawan, NIK, atau email + kata sandi. ${e.has_password ? '<span class="badge b-hadir">Akun aktif</span>' : '<span class="badge b-belum">Belum ada akun</span>'}</p></div>
         </div></section>
 
-        <section class="card"><div class="card-head"><h2>Gaji & tunjangan bulanan</h2><span class="muted small">Bonus, lembur & potongan lain diisi per bulan di menu Penggajian</span></div>
+        ${hr ? `<section class="card"><div class="card-head"><h2>Gaji & tunjangan bulanan</h2><span class="muted small">Bonus, lembur & potongan lain diisi per bulan di menu Penggajian</span></div>
           <div class="card-body form-grid g3">
             ${money('salary_basic', 'Gaji pokok')}
             ${money('allow_position', 'Tunjangan jabatan')}
@@ -143,16 +154,18 @@
           ${inp('bank_holder', 'Atas nama')}
           <label class="field full"><span>Catatan HRD</span><textarea name="notes" rows="2">${esc(e.notes || '')}</textarea></label>
           <datalist id="banks">${['BCA', 'BRI', 'BNI', 'Mandiri', 'BSI', 'CIMB Niaga', 'Permata', 'Danamon', 'BTN'].map((b) => `<option value="${b}">`).join('')}</datalist>
-        </div></section>
+        </div></section>` : ''}
 
-        <div class="form-actions"><a class="btn" href="#/karyawan">Batal</a><button class="btn btn-primary" type="submit">Simpan data karyawan</button></div>
+        ${lockedAdmin ? '' : '<div class="form-actions"><a class="btn" href="#/karyawan">Batal</a><button class="btn btn-primary" type="submit">Simpan data karyawan</button></div>'}
       </form>`;
 
     const form = $('#emp', el);
     const uploads = {};
     const calc = () => {
+      const out = $('#fixed-total', el);
+      if (!out) return;
       const t = $$('[data-money]', form).reduce((n, i) => n + (Number(i.value.replace(/\D/g, '')) || 0), 0);
-      $('#fixed-total', el).textContent = rp(t);
+      out.textContent = rp(t);
     };
     $$('[data-money]', form).forEach((i) => i.addEventListener('input', () => {
       const n = i.value.replace(/\D/g, ''); i.value = n ? Number(n).toLocaleString('id-ID') : ''; calc();
@@ -186,7 +199,7 @@
       } catch (err) { toast(err.message, true); }
     };
     form.onsubmit = (ev) => { ev.preventDefault(); save(); };
-    $('#save-top', el).onclick = (ev) => busy(ev.currentTarget, save);
+    if ($('#save-top', el)) $('#save-top', el).onclick = (ev) => busy(ev.currentTarget, save);
     if ($('#del', el)) $('#del', el).onclick = async () => {
       if (!await confirmBox('Hapus karyawan?', `${e.name}, dokumen, pengajuan, dan data gajinya akan dihapus permanen. Log scan mesin tetap tersimpan. Untuk karyawan yang keluar, sebaiknya cukup nonaktifkan.`)) return;
       await api(`/employees/${id}`, { method: 'DELETE' }); toast('Karyawan dihapus.'); go('karyawan');
@@ -273,7 +286,7 @@
         <div><h1>Penggajian</h1><p>${esc(monthName(month))}${month === todayStr().slice(0, 7) ? ' · berjalan, angka bisa berubah sampai akhir bulan' : ''}</p></div>
         <div class="actions">
           <button class="btn" id="prev">${ICON.left}</button><input type="month" id="month" value="${month}"><button class="btn" id="next">${ICON.right}</button>
-          <a class="btn btn-primary" href="/api/payroll.csv?month=${month}">${ICON.down}Unduh Excel (CSV)</a>
+          <a class="btn btn-primary" href="/api/excel/export/gaji?month=${month}">${ICON.down}Unduh Excel</a>
         </div>
       </div>
       <section class="stats">
@@ -330,7 +343,7 @@
       $('#slip-print', dlg).onclick = () => App.printSlip(slipHtml(r, month, company));
     };
     $$('tr[data-i]', el).forEach((tr) => tr.onclick = () => openSlip(rows[+tr.dataset.i]));
-  });
+  }, ['hr']);
 
   // =====================================================================
   // Pengaturan & master

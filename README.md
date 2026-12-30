@@ -12,13 +12,22 @@ npm start
 ```
 
 Buka `http://localhost:8080`. Masuk sebagai admin HRD: ID `admin`, kata sandi awal `admin123` (segera ganti di **Pengaturan**).
-Port bisa diganti: `$env:PORT=3000; npm start`.
+Port bisa diganti: `$env:PORT=3000; npm start`. Lokasi database bisa dipindah dengan `$env:DATA_DIR`.
+
+### Memperbarui dari GitHub
+Di folder aplikasi pada PC server:
+```powershell
+git pull
+npm install
+```
+Lalu jalankan ulang server (`pm2 restart absensi` bila memakai pm2). Database di folder `data/` tidak tersentuh.
 
 ## Peran & akses
 
 | Peran | Masuk dengan | Bisa apa |
 |---|---|---|
-| Admin HRD | `admin`, atau karyawan berperan *Admin HRD* | Semua menu: ringkasan, kehadiran, data karyawan, persetujuan semua pengajuan, penggajian, laporan, mesin, pengaturan |
+| Admin HRD | `admin`, atau karyawan berperan *Admin HRD* | Semua menu: ringkasan, kehadiran, data karyawan, persetujuan semua pengajuan, penggajian, laporan, Excel, mesin, pengaturan |
+| IT | ID karyawan / NIK / email | Semua menu admin **kecuali** data pribadi karyawan lain (NIK, foto KTP, alamat, HP, NPWP, BPJS, rekening), gaji, nominal potongan, dan menu Penggajian. Tidak bisa mengubah akun Admin HRD atau memberi peran Admin HRD. Pembatasan ini juga berlaku di impor/ekspor Excel. |
 | Atasan | ID karyawan / NIK / email | Absen sendiri + menyetujui/menolak pengajuan **bawahan langsung** |
 | Karyawan | ID karyawan / NIK / email | Absen online (saat WFH), pengajuan, riwayat, slip gaji, profil |
 
@@ -84,6 +93,26 @@ Pengaturan → Koneksi mesin → **Demo**, lalu **Isi data contoh**. Terisi 12 k
 
 Jangan isi data contoh bila data asli sudah masuk.
 
+## Impor & ekspor Excel
+Menu **Excel** (admin & IT) memakai berkas `.xlsx`:
+
+| Data | Ekspor | Impor |
+|---|---|---|
+| Data karyawan (biodata, jadwal, atasan, akses, rekening, BPJS, gaji) | ✓ | ✓ tambah/perbarui per ID |
+| Jadwal kerja, master potongan telat | ✓ | ✓ |
+| Log scan | ✓ per rentang tanggal | ✓ (cocok untuk log dari mesin lain / BioCloud; kolom Waktu, atau Tanggal + Jam) |
+| Izin, sakit, cuti & dinas | ✓ | ✓ |
+| Bonus, lembur & potongan manual | ✓ per bulan | ✓ |
+| Kunjungan sales | ✓ | ✓ |
+| Kehadiran harian, rekap bulanan, pengajuan, absen online, penggajian | ✓ | — (hasil olahan) |
+| **Backup lengkap** (semua sheet sekaligus) | ✓ | ✓ |
+
+- **Unduh template** untuk melihat format; sheet *Petunjuk* menjelaskan tiap kolom, kolom pilihan punya daftar dropdown.
+- Impor selalu **diperiksa dulu**: tampil jumlah baris baru/diperbarui dan daftar baris bermasalah (nomor baris + alasannya). Baris yang salah dilewati, sisanya baru disimpan setelah klik **Simpan**.
+- Data karyawan: sel kosong = tidak diubah, isi `-` untuk mengosongkan. Format kolom NIK/rekening sebagai **Teks** di Excel, karena angka lebih dari 15 digit dibulatkan oleh Excel (aplikasi menolak NIK yang sudah terbulatkan).
+- Tanggal boleh `YYYY-MM-DD`, `DD/MM/YYYY`, atau sel tanggal Excel. Nominal boleh `5000000` atau `Rp 5.000.000`.
+- Foto KTP, swafoto, dan lampiran tidak ikut di Excel; untuk itu tetap salin folder `data/`.
+
 ## Aturan hitung
 Scan pertama = masuk, scan terakhir (minimal 30 menit setelahnya) = pulang. Terlambat bila jam masuk melewati jam jadwal + "dihitung telat jika lewat" (bawaan 4 menit, jadi 08:05 sudah terlambat).
 
@@ -94,6 +123,8 @@ src/db.js             skema SQLite (data/absensi.db) + migrasi
 src/auth.js           login admin & karyawan, sesi
 src/attendance.js     hitung kehadiran, telat, potongan
 src/payroll.js        hitung gaji bersih
+src/employees.js      aturan data karyawan & batas akses peran IT
+src/excel.js          impor & ekspor Excel semua jenis data (exceljs)
 src/files.js          unggahan foto/KTP/surat (data/uploads)
 src/routes/           API admin, persetujuan, portal karyawan
 src/device.js         koneksi TCP/IP ke mesin (node-zklib)

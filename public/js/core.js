@@ -64,6 +64,7 @@
     install: I('<path d="M12 3v12M7.5 10.5L12 15l4.5-4.5M5 17v2.5h14V17"/>'),
     print: I('<path d="M7 9V3.5h10V9M7 17H4.5v-6.5A1.5 1.5 0 016 9h12a1.5 1.5 0 011.5 1.5V17H17M7 14h10v6.5H7z"/>'),
     trash: I('<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>'),
+    sheet: I('<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9.5h16M4 15h16M10 9.5V20"/>'),
   };
 
   async function api(path, opts = {}) {
@@ -157,6 +158,8 @@
   // ---------- Sesi & peran ----------
   const state = { me: null };
   const isAdmin = () => !!state.me?.user.isAdmin;
+  // Admin HRD (bukan IT): boleh melihat data pribadi & gaji karyawan lain.
+  const isHR = () => isAdmin() && !state.me?.user.isIT;
   const isApprover = () => isAdmin() || state.me?.user.role === 'atasan';
   const isEmployee = () => !!state.me?.user.employeeId;
 
@@ -185,8 +188,8 @@
     if (isAdmin()) {
       return [
         ['', 'Ringkasan', ICON.home], ['kehadiran', 'Kehadiran', ICON.calendar], ['kunjungan', 'Kunjungan', ICON.pin], ['karyawan', 'Karyawan', ICON.users],
-        ['persetujuan', `Persetujuan${count}`, ICON.inbox], ['penggajian', 'Penggajian', ICON.wallet],
-        ['laporan', 'Laporan', ICON.doc], ['mesin', 'Mesin', ICON.finger],
+        ['persetujuan', `Persetujuan${count}`, ICON.inbox], ...(isHR() ? [['penggajian', 'Penggajian', ICON.wallet]] : []),
+        ['laporan', 'Laporan', ICON.doc], ['excel', 'Excel', ICON.sheet], ['mesin', 'Mesin', ICON.finger],
       ];
     }
     return [
@@ -240,7 +243,7 @@
   const timers = [];
   function route(name, fn, roles = ['admin']) { routes[name] = { fn, roles }; }
   function allowed(r) {
-    return r.roles.some((x) => (x === 'admin' && isAdmin()) || (x === 'approver' && isApprover()) || (x === 'employee' && isEmployee()));
+    return r.roles.some((x) => (x === 'admin' && isAdmin()) || (x === 'hr' && isHR()) || (x === 'approver' && isApprover()) || (x === 'employee' && isEmployee()));
   }
   async function render() {
     while (timers.length) clearInterval(timers.pop());
@@ -318,6 +321,6 @@
   window.App = {
     $, $$, esc, pad, ymd, todayStr, addDays, longDate, shortDate, medDate, monthName, shiftMonth, initials, rp, relTime, DAYS,
     STATUS, REQ_TYPES, REQ_STATUS, badge, reqBadge, ICON, api, toast, busy, modal, confirmBox, readFile,
-    state, isAdmin, isApprover, isEmployee, route, render, go, timers, syncButton, deviceLabel, refreshPill, refreshMe,
+    state, isAdmin, isHR, isApprover, isEmployee, route, render, go, timers, syncButton, deviceLabel, refreshPill, refreshMe,
   };
 })();

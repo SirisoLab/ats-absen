@@ -103,18 +103,21 @@ function requireAuth(req, res, next) {
   } else {
     const e = db.prepare('SELECT id, name, role, active FROM employees WHERE id = ?').get(s.employee_id);
     if (!e || !e.active) return res.status(401).json({ error: 'Akun tidak aktif.' });
-    req.user = { isAdmin: e.role === 'admin', role: e.role, employeeId: e.id, name: e.name, superAdmin: false };
+    // Peran IT: membuka semua menu admin, kecuali data pribadi & gaji karyawan lain.
+    req.user = { isAdmin: e.role === 'admin' || e.role === 'it', isIT: e.role === 'it', role: e.role,
+      employeeId: e.id, name: e.name, superAdmin: false };
   }
   next();
 }
 
-const requireAdmin = (req, res, next) => (req.user?.isAdmin ? next() : res.status(403).json({ error: 'Khusus admin HRD.' }));
+const requireAdmin = (req, res, next) => (req.user?.isAdmin ? next() : res.status(403).json({ error: 'Khusus admin.' }));
+const requireHR = (req, res, next) => (req.user?.isAdmin && !req.user.isIT ? next() : res.status(403).json({ error: 'Khusus admin HRD.' }));
 const requireApprover = (req, res, next) =>
   (req.user?.isAdmin || req.user?.role === 'atasan' ? next() : res.status(403).json({ error: 'Khusus atasan.' }));
 const requireEmployee = (req, res, next) =>
   (req.user?.employeeId ? next() : res.status(403).json({ error: 'Menu ini untuk akun karyawan.' }));
 
 module.exports = {
-  login, logout, requireAuth, requireAdmin, requireApprover, requireEmployee,
+  login, logout, requireAuth, requireAdmin, requireHR, requireApprover, requireEmployee,
   setAdminPassword, setEmployeePassword, verify, getAdminHash, isDefaultPassword,
 };

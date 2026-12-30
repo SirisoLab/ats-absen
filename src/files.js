@@ -41,11 +41,13 @@ function removeFile(id) {
   db.prepare('DELETE FROM files WHERE id = ?').run(id);
 }
 
-// Siapa boleh melihat: admin; pemilik; atasan langsung pemilik
+// Siapa boleh melihat: admin HRD; pemilik; atasan langsung pemilik;
+// IT hanya foto profil & swafoto absen (bukan KTP atau surat dokter/lampiran).
 function canView(user, file) {
-  if (user.isAdmin) return true;
+  if (user.isAdmin && !user.isIT) return true;
   if (!user.employeeId) return false;
   if (file.employee_id === user.employeeId) return true;
+  if (user.isIT) return ['photo', 'selfie'].includes(file.kind);
   if (user.role === 'atasan') {
     const emp = db.prepare('SELECT supervisor_id FROM employees WHERE id = ?').get(file.employee_id);
     return emp?.supervisor_id === user.employeeId && ['doc', 'selfie'].includes(file.kind);

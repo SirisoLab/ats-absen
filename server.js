@@ -54,7 +54,8 @@ api.get('/me', (req, res) => {
   const s = getSettings();
   res.json({
     company: s.company_name,
-    user: { name: req.user.name, role: req.user.role, isAdmin: req.user.isAdmin, employeeId: req.user.employeeId, superAdmin: req.user.superAdmin },
+    user: { name: req.user.name, role: req.user.role, isAdmin: req.user.isAdmin, isIT: !!req.user.isIT,
+      employeeId: req.user.employeeId, superAdmin: req.user.superAdmin },
     defaultPassword: req.user.superAdmin && auth.isDefaultPassword(),
     pendingApprovals: approvals.pendingCount(req.user),
     // Atasan yang membawahi karyawan lapangan melihat menu Kunjungan
@@ -67,6 +68,7 @@ api.get('/files/:id', files.serve);
 api.use('/self', require('./src/routes/self'));
 api.use('/approvals', approvals.router);
 api.use('/visits', require('./src/routes/visits'));
+api.use('/excel', require('./src/routes/excel'));
 api.use('/', require('./src/routes/admin'));
 
 api.use((req, res) => res.status(404).json({ error: 'Tidak ditemukan.' }));

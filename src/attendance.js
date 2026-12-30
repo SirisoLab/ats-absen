@@ -143,4 +143,54 @@ function monthly(month, opts) {
   });
 }
 
-module.exports = { daily, monthly, loadShifts, isAnyWorkDay, getLateRules, lateAmount };
+// Validasi & simpan master potongan telat (dipakai halaman Pengaturan dan impor Excel).
+function cleanLateRules(input) {
+  const { bad, int } = require('./routes/util');
+  const rows = (Array.isArray(input) ? input : []).map((r) => ({
+    from_min: int(r.from_min), to_min: r.to_min === '' || r.to_min == null ? null : int(r.to_min), amount: int(r.amount),
+  })).sort((a, b) => a.from_min - b.from_min);
+  rows.forEach((r, i) => {
+    if (r.from_min < 1) throw bad('Menit telat mulai dari 1.');
+    if (r.to_min != null && r.to_min < r.from_min) throw bad(`Baris ${i + 1}: batas akhir harus ≥ batas awal.`);
+    if (r.amount < 0) throw bad('Nominal potongan tidak boleh negatif.');
+    const next = rows[i + 1];
+    if (next && (r.to_min == null || next.from_min <= r.to_min)) throw bad('Rentang menit tidak boleh tumpang tindih.');
+  });
+  return rows;
+}
+function replaceLateRules(rows) {
+  db.prepare('DELETE FROM late_rules').run();
+  const ins = db.prepare('INSERT INTO late_rules(from_min, to_min, amount) VALUES (?,?,?)');
+  for (const r of rows) ins.run(r.from_min, r.to_min, r.amount);
+}
+
+// Validasi & simpan jadwal kerja (shift) beserta jam per hari.
+function cleanShift(b) {
+  const { bad, int } = require('./routes/util');
+  const re = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (!name) throw bad('Nama shift wajib diisi.');
+  const days = (Array.isArray(b.days) ? b.days : []).filter((d) => d && Number(d.dow) >= 0 && Number(d.dow) <= 6);
+  if (!days.length) throw bad('Pilih minimal satu hari kerja.');
+  for (const d of days) {
+    if (!re.test(d.start) || !re.test(d.end)) throw bad('Format jam harus HH:MM.');
+    if (d.end <= d.start) throw bad('Jam pulang harus setelah jam masuk.');
+  }
+  return { name, tol: Math.max(0, Math.min(120, int(b.late_tolerance))), days };
+}
+function saveShift(id, v) {
+  if (id) {
+    db.prepare('UPDATE shifts SET name=?, start_time=?, end_time=?, late_tolerance=? WHERE id=?')
+      .run(v.name, v.days[0].start, v.days[0].end, v.tol, id);
+  } else {
+    id = Number(db.prepare('INSERT INTO shifts(name, start_time, end_time, late_tolerance) VALUES (?,?,?,?)')
+      .run(v.name, v.days[0].start, v.days[0].end, v.tol).lastInsertRowid);
+  }
+  db.prepare('DELETE FROM shift_days WHERE shift_id = ?').run(id);
+  const ins = db.prepare('INSERT INTO shift_days(shift_id, dow, start_time, end_time) VALUES (?,?,?,?)');
+  for (const d of v.days) ins.run(id, Number(d.dow), d.start, d.end);
+  return id;
+}
+
+module.exports = { daily, monthly, loadShifts, isAnyWorkDay, getLateRules, lateAmount, cleanLateRules, replaceLateRules,
+  cleanShift, saveShift };

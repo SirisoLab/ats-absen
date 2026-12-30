@@ -7,10 +7,31 @@ const payroll = require('../payroll');
 const files = require('../files');
 const auth = require('../auth');
 const { h, bad, int } = require('./util');
+const { cleanEmployee, PRIVATE_FIELDS, guardItEdit } = require('../employees');
 const { today, isValidDate, isValidMonth, fmtDate } = require('../time');
 
 const router = express.Router();
 router.use(auth.requireAdmin);
+
+// Peran IT tidak melihat nominal potongan (bagian dari gaji). Nilainya dinolkan di respons.
+const MONEY_KEYS = new Set(['late_deduction', 'day_deduction', 'absent_deduction', 'nodoc_deduction']);
+function hideMoney(user, obj) {
+  if (!user?.isIT) return obj;
+  const walk = (o) => {
+    if (Array.isArray(o)) o.forEach(walk);
+    else if (o && typeof o === 'object') for (const k of Object.keys(o)) { if (MONEY_KEYS.has(k)) o[k] = 0; else walk(o[k]); }
+  };
+  walk(obj);
+  return obj;
+}
+// Penggajian & rekap bernominal: hanya admin HRD.
+router.use(['/payroll', '/payroll.csv', '/report.csv'], auth.requireHR);
+
+function stripPrivate(user, e) {
+  if (!user?.isIT || !e) return e;
+  for (const f of PRIVATE_FIELDS) delete e[f];
+  return e;
+}
 
 // ---------- Dashboard ----------
 router.get('/dashboard', h((req, res) => {
@@ -50,7 +71,7 @@ router.get('/dashboard', h((req, res) => {
   const scansToday = db.prepare('SELECT COUNT(*) AS n FROM logs WHERE ts LIKE ?').get(`${date}%`).n;
   const wfhToday = rows.filter((r) => r.wfh).length;
 
-  res.json({
+  res.json(hideMoney(req.user, {
     date, month, star, checkedIn, scansToday, wfhToday, shift: todayShift,
     total: rows.filter((r) => r.shift || r.in).length,
     hadir: count(['hadir']), terlambat: count(['terlambat']),
@@ -58,13 +79,13 @@ router.get('/dashboard', h((req, res) => {
     late: rows.filter((r) => r.status === 'terlambat').sort((a, b) => b.late_min - a.late_min).slice(0, 5),
     missing: rows.filter((r) => r.status === 'belum' || r.status === 'alpa').slice(0, 8),
     trend, device: device.status(),
-  });
+  }));
 }));
 
 // ---------- Kehadiran ----------
 router.get('/attendance', h((req, res) => {
   const date = isValidDate(req.query.date) ? req.query.date : today();
-  res.json({ date, rows: attendance.daily(date) });
+  res.json(hideMoney(req.user, { date, rows: attendance.daily(date) }));
 }));
 
 router.get('/logs', h((req, res) => {
@@ -106,6 +127,7 @@ router.get('/employees', h((req, res) => {
     LEFT JOIN shifts s ON s.id = e.shift_id
     LEFT JOIN employees sup ON sup.id = e.supervisor_id
     ORDER BY e.active DESC, e.name COLLATE NOCASE`).all();
+  if (req.user.isIT) for (const r of rows) { delete r.nik; delete r.phone; delete r.salary_basic; }
   res.json({ rows });
 }));
 
@@ -114,36 +136,21 @@ router.get('/employees/:id', h((req, res) => {
   if (!e) throw bad('Karyawan tidak ditemukan.', 404);
   e.has_password = !!e.password_hash;
   delete e.password_hash;
-  res.json({ employee: e });
+  res.json({ employee: stripPrivate(req.user, e), restricted: !!req.user.isIT });
 }));
 
-const TEXT_FIELDS = ['name', 'department', 'position', 'nik', 'birth_place', 'birth_date', 'gender', 'religion',
-  'marital_status', 'address', 'phone', 'email', 'join_date', 'employment_status', 'bank_name', 'bank_account',
-  'bank_holder', 'npwp', 'bpjs_kes', 'bpjs_tk', 'emergency_name', 'emergency_phone', 'notes'];
-const MONEY_FIELDS = ['salary_basic', 'allow_position', 'allow_transport', 'allow_meal', 'allow_other'];
 
-function cleanEmployee(b, id = null) {
-  const v = {};
-  v.pin = String(b.pin || '').trim();
-  if (!v.pin) throw bad('ID karyawan (ID mesin) wajib diisi.');
-  if (!/^[0-9A-Za-z]{1,24}$/.test(v.pin)) throw bad('ID karyawan hanya boleh huruf/angka.');
-  for (const f of TEXT_FIELDS) v[f] = String(b[f] ?? '').trim().slice(0, f === 'address' || f === 'notes' ? 500 : 120);
-  if (!v.name) throw bad('Nama wajib diisi.');
-  if (v.nik && !/^\d{16}$/.test(v.nik)) throw bad('NIK KTP harus 16 digit angka.');
-  if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) throw bad('Format email tidak valid.');
-  for (const f of ['birth_date', 'join_date']) if (v[f] && !isValidDate(v[f])) throw bad('Format tanggal tidak valid.');
-  for (const f of MONEY_FIELDS) { v[f] = int(b[f]); if (v[f] < 0) throw bad('Nominal gaji tidak boleh negatif.'); }
-  v.shift_id = b.shift_id ? Number(b.shift_id) : null;
-  v.supervisor_id = b.supervisor_id ? Number(b.supervisor_id) : null;
-  if (id && v.supervisor_id === Number(id)) throw bad('Atasan tidak boleh dirinya sendiri.');
-  v.role = ['karyawan', 'atasan', 'admin'].includes(b.role) ? b.role : 'karyawan';
-  v.active = b.active === false || b.active === 0 || b.active === '0' ? 0 : 1;
-  v.field_work = b.field_work === true || b.field_work === 1 || b.field_work === '1' || b.field_work === 'on' ? 1 : 0;
-  return v;
-}
-
-function saveEmployee(id, b) {
+function saveEmployee(id, b, user) {
+  const existing = id ? db.prepare('SELECT * FROM employees WHERE id = ?').get(id) : null;
+  if (id && !existing) throw bad('Karyawan tidak ditemukan.', 404);
+  if (user?.isIT) {
+    // IT tidak boleh membaca/mengubah data pribadi & gaji: pakai nilai yang tersimpan, abaikan isian dari form.
+    b = { ...b };
+    for (const f of PRIVATE_FIELDS) b[f] = existing ? existing[f] : undefined;
+    delete b.ktp_data; delete b.ktp_remove;
+  }
   const v = cleanEmployee(b, id);
+  guardItEdit(user, existing, v);
   const cols = Object.keys(v);
   try {
     return tx(() => {
@@ -177,10 +184,11 @@ function saveEmployee(id, b) {
   }
 }
 
-router.post('/employees', h((req, res) => res.json({ id: saveEmployee(null, req.body || {}) })));
-router.put('/employees/:id', h((req, res) => res.json({ id: saveEmployee(Number(req.params.id), req.body || {}) })));
+router.post('/employees', h((req, res) => res.json({ id: saveEmployee(null, req.body || {}, req.user) })));
+router.put('/employees/:id', h((req, res) => res.json({ id: saveEmployee(Number(req.params.id), req.body || {}, req.user) })));
 router.delete('/employees/:id', h((req, res) => {
   const id = Number(req.params.id);
+  guardItEdit(req.user, db.prepare('SELECT role FROM employees WHERE id = ?').get(id), null);
   for (const f of db.prepare('SELECT id FROM files WHERE employee_id = ?').all(id)) files.removeFile(f.id);
   db.prepare('UPDATE employees SET supervisor_id = NULL WHERE supervisor_id = ?').run(id);
   db.prepare('DELETE FROM employees WHERE id = ?').run(id);
@@ -207,40 +215,13 @@ router.get('/shifts', h((req, res) => {
   res.json({ rows: shifts.map((s) => ({ id: s.id, name: s.name, late_tolerance: s.late_tolerance,
     days: [...s.days].map(([dow, v]) => ({ dow, start: v.start, end: v.end })) })) });
 }));
-function cleanShift(b) {
-  const re = /^([01]\d|2[0-3]):[0-5]\d$/;
-  const name = String(b.name || '').trim();
-  if (!name) throw bad('Nama shift wajib diisi.');
-  const days = (Array.isArray(b.days) ? b.days : []).filter((d) => d && Number(d.dow) >= 0 && Number(d.dow) <= 6);
-  if (!days.length) throw bad('Pilih minimal satu hari kerja.');
-  for (const d of days) {
-    if (!re.test(d.start) || !re.test(d.end)) throw bad('Format jam harus HH:MM.');
-    if (d.end <= d.start) throw bad('Jam pulang harus setelah jam masuk.');
-  }
-  return { name, tol: Math.max(0, Math.min(120, int(b.late_tolerance))), days };
-}
-function writeDays(id, days) {
-  db.prepare('DELETE FROM shift_days WHERE shift_id = ?').run(id);
-  const ins = db.prepare('INSERT INTO shift_days(shift_id, dow, start_time, end_time) VALUES (?,?,?,?)');
-  for (const d of days) ins.run(id, Number(d.dow), d.start, d.end);
-}
 router.post('/shifts', h((req, res) => {
-  const v = cleanShift(req.body || {});
-  const id = tx(() => {
-    const id = Number(db.prepare('INSERT INTO shifts(name, start_time, end_time, late_tolerance) VALUES (?,?,?,?)')
-      .run(v.name, v.days[0].start, v.days[0].end, v.tol).lastInsertRowid);
-    writeDays(id, v.days); return id;
-  });
-  res.json({ id });
+  const v = attendance.cleanShift(req.body || {});
+  res.json({ id: tx(() => attendance.saveShift(null, v)) });
 }));
 router.put('/shifts/:id', h((req, res) => {
-  const v = cleanShift(req.body || {});
-  const id = Number(req.params.id);
-  tx(() => {
-    db.prepare('UPDATE shifts SET name=?, start_time=?, end_time=?, late_tolerance=? WHERE id=?')
-      .run(v.name, v.days[0].start, v.days[0].end, v.tol, id);
-    writeDays(id, v.days);
-  });
+  const v = attendance.cleanShift(req.body || {});
+  tx(() => attendance.saveShift(Number(req.params.id), v));
   res.json({ ok: true });
 }));
 router.delete('/shifts/:id', h((req, res) => {
@@ -252,28 +233,15 @@ router.delete('/shifts/:id', h((req, res) => {
 // ---------- Master potongan telat ----------
 router.get('/late-rules', h((req, res) => res.json({ rows: attendance.getLateRules() })));
 router.put('/late-rules', h((req, res) => {
-  const rows = (Array.isArray(req.body?.rows) ? req.body.rows : []).map((r) => ({
-    from_min: int(r.from_min), to_min: r.to_min === '' || r.to_min == null ? null : int(r.to_min), amount: int(r.amount),
-  })).sort((a, b) => a.from_min - b.from_min);
-  rows.forEach((r, i) => {
-    if (r.from_min < 1) throw bad('Menit telat mulai dari 1.');
-    if (r.to_min != null && r.to_min < r.from_min) throw bad(`Baris ${i + 1}: batas akhir harus ≥ batas awal.`);
-    if (r.amount < 0) throw bad('Nominal potongan tidak boleh negatif.');
-    const next = rows[i + 1];
-    if (next && (r.to_min == null || next.from_min <= r.to_min)) throw bad('Rentang menit tidak boleh tumpang tindih.');
-  });
-  tx(() => {
-    db.prepare('DELETE FROM late_rules').run();
-    const ins = db.prepare('INSERT INTO late_rules(from_min, to_min, amount) VALUES (?,?,?)');
-    for (const r of rows) ins.run(r.from_min, r.to_min, r.amount);
-  });
+  const rows = attendance.cleanLateRules(req.body?.rows);
+  tx(() => attendance.replaceLateRules(rows));
   res.json({ rows: attendance.getLateRules() });
 }));
 
 // ---------- Laporan ----------
 router.get('/report', h((req, res) => {
   const month = isValidMonth(req.query.month) ? req.query.month : today().slice(0, 7);
-  res.json({ month, rows: attendance.monthly(month) });
+  res.json(hideMoney(req.user, { month, rows: attendance.monthly(month) }));
 }));
 
 const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
